@@ -36,7 +36,7 @@ Public API
 - ``ResearchTracker`` — URL/query bookkeeping
 """
 
-__version__ = "1.14.7"
+__version__ = "1.14.8"
 
 import logging as _logging
 import os as _os
@@ -116,11 +116,13 @@ def configure_logging(level: int = _logging.INFO) -> None:
     pkg_logger.propagate = False
 
 
+from ._pdf_pages import PdfFetchError, get_pdf_pages  # noqa: E402
 from .agent import (  # noqa: E402
     DEFAULT_WEB_RESEARCH_MODELS,
     run_web_research,
 )
 from .models import (  # noqa: E402
+    ParsedPdfPages,
     SearchQuery,
     UrlEntry,
     WebResearchResult,
@@ -138,7 +140,10 @@ __all__ = [
     "fetch",
     "fetch_pdf",
     "FetchResult",
+    "get_pdf_pages",
+    "ParsedPdfPages",
     "PDF_MAGIC_BYTES",
+    "PdfFetchError",
     "RECOMMENDED_EXCLUDE_DOMAINS",
     "run_web_research",
     "ResearchTracker",

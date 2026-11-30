@@ -1,6 +1,6 @@
 """Pydantic output models for the web researcher agent (new)."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -31,6 +31,23 @@ class UrlEntry(BaseModel):
         default="",
         description=("Citation label without URL. For PDFs: 'Title, pp. 3–7'. For HTML/JSON: usually just the title."),
     )
+    mime_type: str = Field(
+        default="",
+        description="Normalized MIME type when scraped, e.g. 'application/pdf' or 'text/html'.",
+    )
+    has_pdf_pages: bool = Field(
+        default=False,
+        description="True when the scraped source produced readable per-page PDF markdown.",
+    )
+
+
+class ParsedPdfPages(BaseModel):
+    """Per-page markdown and section headings for a readable PDF source."""
+
+    url: str
+    title: str = ""
+    pages: Dict[int, str] = Field(default_factory=dict)
+    section_by_page: Dict[int, str] = Field(default_factory=dict)
 
 
 class WebResearchResultRaw(BaseModel):

@@ -123,7 +123,15 @@ class ResearchTracker:
             )
         )
 
-    def record_scrape(self, url: str, title: str, extracted_content: str, reference: str = ""):
+    def record_scrape(
+        self,
+        url: str,
+        title: str,
+        extracted_content: str,
+        reference: str = "",
+        mime_type: str = "",
+        has_pdf_pages: bool = False,
+    ):
         from web_scout.models import UrlEntry
 
         key = self._normalize_url(url)
@@ -133,6 +141,9 @@ class ResearchTracker:
         if title:
             entry.title = title
         entry.reference = reference or title or entry.reference
+        if mime_type:
+            entry.mime_type = mime_type
+        entry.has_pdf_pages = bool(has_pdf_pages)
 
     def record_scrape_failure(self, url: str, error: str):
         from web_scout.models import UrlEntry

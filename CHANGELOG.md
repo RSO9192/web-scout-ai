@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.8] - 2026-11-30
+
+### Added
+
+- `UrlEntry.mime_type` and `UrlEntry.has_pdf_pages` record the normalized MIME type and whether Docling produced readable per-page PDF markdown.
+- `get_pdf_pages()`, `ParsedPdfPages`, and `PdfFetchError` return clean per-page markdown and section headings from the session/PDF caches (or convert via the shared Docling worker on cache miss), distinguishing permanent non-PDF/scanned/404 responses (`None`) from transient fetch failures (`PdfFetchError`).
+
 ## [1.14.7] - 2026-11-24
 
 ### Changed

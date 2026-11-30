@@ -270,7 +270,14 @@ def create_scrape_and_extract_tool(
                         future.set_result(outcome.rendered_text)
                         return outcome.rendered_text
                     if tracker is not None:
-                        tracker.record_scrape(source_url, pdf_title, pdf_content, reference=reference)
+                        tracker.record_scrape(
+                            source_url,
+                            pdf_title,
+                            pdf_content,
+                            reference=reference,
+                            mime_type=pdf_artifact.mime_type or "application/pdf",
+                            has_pdf_pages=True,
+                        )
                     count_scraped = tracker.count_for_action("scraped") if tracker is not None else None
                     outcome = build_success_outcome(
                         url=source_url,
@@ -348,7 +355,13 @@ def create_scrape_and_extract_tool(
                             + extract_primary_rendered_content(page_rendered)[:4500]
                         )
                         if tracker is not None:
-                            tracker.record_scrape(url, "", recovered_content)
+                            tracker.record_scrape(
+                                url,
+                                "",
+                                recovered_content,
+                                mime_type=cached_artifact.mime_type if cached_artifact is not None else "",
+                                has_pdf_pages=False,
+                            )
                         outcome = build_success_outcome(
                             url=url,
                             title="",
@@ -436,7 +449,14 @@ def create_scrape_and_extract_tool(
                         _record_by_action(tracker, classify_failure_action(content), url, content)
                     else:
                         page_evidence = ([] if is_failure else [content]) + inline_quotes
-                        tracker.record_scrape(url, title, "\n\n".join(page_evidence), reference=title)
+                        tracker.record_scrape(
+                            url,
+                            title,
+                            "\n\n".join(page_evidence),
+                            reference=title,
+                            mime_type=cached_artifact.mime_type if cached_artifact is not None else "",
+                            has_pdf_pages=False,
+                        )
                     _record_data_files(tracker, quotes, title, norm)
                 outcome_content = content
                 if quotes:

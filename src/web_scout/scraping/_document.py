@@ -309,7 +309,13 @@ async def scrape_document(
                 mime_type="application/pdf",
             ), None
 
-        return SourceArtifact(kind="text", title=title, text_content=content, layout=layout), None
+        return SourceArtifact(
+            kind="text",
+            title=title,
+            text_content=content,
+            mime_type="application/pdf",
+            layout=layout,
+        ), None
 
     # Non-PDF office documents (DOCX, PPTX, XLSX) — let docling fetch and convert
     from docling.document_converter import DocumentConverter
