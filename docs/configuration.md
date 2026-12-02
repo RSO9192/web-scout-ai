@@ -31,6 +31,17 @@ domain and country/language hints also guide the search, but do not guarantee
 that it will find enough matching results. Source reading still uses the
 existing scraping pipeline. Serper remains the default.
 
+To use the [Keenable](https://docs.keenable.ai/api-reference/search) search
+backend (`search_backend="keenable"`):
+
+```bash
+export KEENABLE_API_KEY="your-keenable-api-key"
+```
+
+One `include_domains` entry is sent as Keenable's `site` filter and several as
+`site:` terms joined with `OR`; `exclude_domains` is applied natively. Keenable
+has no country or language fields, so localization comes from the query text.
+
 Direct-URL mode does not use a search backend, so it only needs the API key for your configured model provider.
 
 ## Research depth
@@ -129,7 +140,7 @@ Provider credentials are read from their standard environment variables, such as
 result = await run_web_research(
     query="latest IPCC findings on sea-level rise",
     models=None,  # optional; GPT-6 Luna defaults, Gemini vision
-    search_backend="serper",  # "serper" (default), "exa", or "parallel" (keyless MCP)
+    search_backend="serper",  # "serper" (default), "exa", "keenable", or "parallel" (keyless MCP)
     research_depth="standard",  # "standard", "deep", or a custom dict
     include_domains=["ipcc.ch"],  # optional discovery restriction
     direct_url=None,  # optional; skips search when set
@@ -229,7 +240,7 @@ result = await run_web_research(
 )
 ```
 
-Exclusions are applied natively by search backends that support them (Exa's `excludeDomains`); backends without native support (Serper) rely on the post-search URL filter, which always runs. Contradictions fail fast: a domain appearing in both `include_domains` and `exclude_domains`, or a `direct_url` whose host is excluded, raises `ValueError`.
+Exclusions are applied natively by search backends that support them (Exa's `excludeDomains`, Keenable's `exclude_domains`); backends without native support (Serper) rely on the post-search URL filter, which always runs. Contradictions fail fast: a domain appearing in both `include_domains` and `exclude_domains`, or a `direct_url` whose host is excluded, raises `ValueError`.
 
 ## Source caching
 
