@@ -8,6 +8,8 @@ Provides a ``SearchBackend`` ABC with concrete implementations:
                       (requires ``EXA_API_KEY`` env var)
 
 - ``ParallelBackend`` - keyless search via Parallel Search MCP
+- ``KeenableBackend`` - web search via the Keenable API
+                        (requires ``KEENABLE_API_KEY`` env var)
 
 Adding a new backend
 --------------------
@@ -316,6 +318,79 @@ class ExaBackend(SearchBackend):
                 title=item.get("title") or "Untitled",
                 url=item.get("url", ""),
                 snippet=" … ".join(h.strip() for h in item.get("highlights", []) if h and h.strip()),
+            )
+            for item in data.get("results", [])
+            if item.get("url")
+        ][:max_results]
+
+        return SearchResponse(
+            results=results,
+            query=query,
+            country_code=country_code,
+            language_code=language_code,
+        )
+
+
+class KeenableBackend(SearchBackend):
+    """Web search via the Keenable ``/v1/search`` API.
+
+    Requires ``KEENABLE_API_KEY`` environment variable (sent as
+    ``X-API-Key``).  One include domain maps to the native ``site`` field;
+    several become ``site:`` terms joined with ``OR`` in the query, which
+    Keenable treats as a hard filter.  ``exclude_domains`` maps to the
+    native ``exclude_domains`` field.  Keenable has no country or language
+    fields, so localization comes from the query text.  Snippets are capped
+    at 1,000 characters to keep evaluator prompts small.
+
+    Retries transient failures via ``_post_with_retries``.
+    """
+
+    API_URL = "https://api.keenable.ai/v1/search"
+
+    def __init__(self, api_key: str):
+        self._api_key = api_key
+
+    async def search(
+        self,
+        query: str,
+        max_results: int = 5,
+        include_domains: Optional[List[str]] = None,
+        exclude_domains: Optional[List[str]] = None,
+        country_code: Optional[str] = None,
+        language_code: Optional[str] = None,
+    ) -> SearchResponse:
+        if max_results <= 0:
+            return SearchResponse(results=[], query=query, country_code=country_code, language_code=language_code)
+
+        payload: dict = {
+            "query": query,
+            # Keenable accepts 1-50 results per request.
+            "max_results": min(max_results, 50),
+            "snippet_max_length": 1000,
+        }
+        if include_domains and len(include_domains) == 1:
+            payload["site"] = include_domains[0]
+        elif include_domains:
+            site_clause = " OR ".join(f"site:{d}" for d in include_domains)
+            payload["query"] = f"({site_clause}) {query}"
+        if exclude_domains:
+            payload["exclude_domains"] = list(exclude_domains)
+
+        data = await _post_with_retries(
+            self.API_URL,
+            headers={
+                "X-API-Key": self._api_key,
+                "Content-Type": "application/json",
+            },
+            payload=payload,
+            label="Keenable",
+        )
+
+        results = [
+            SearchResult(
+                title=item.get("title") or "Untitled",
+                url=item.get("url", ""),
+                snippet=(item.get("snippet") or "").strip(),
             )
             for item in data.get("results", [])
             if item.get("url")

@@ -106,7 +106,7 @@ export GEMINI_API_KEY="your-gemini-api-key"
 export SERPER_API_KEY="your-serper-api-key"
 ```
 
-Exa and keyless [Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) are also supported, and any [LiteLLM](https://docs.litellm.ai/docs/providers) model can replace the defaults; see [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md).
+Exa, [Keenable](https://docs.keenable.ai) and keyless [Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) are also supported, and any [LiteLLM](https://docs.litellm.ai/docs/providers) model can replace the defaults; see [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md).
 
 ```python
 import asyncio
@@ -242,7 +242,7 @@ The browser fallback can pass many JS-gated and Cloudflare-protected pages, but 
 | `include_domains` | `None` | Restricts discovery to these domains |
 | `exclude_domains` | `None` | Blocks domains; `RECOMMENDED_EXCLUDE_DOMAINS` is a curated list |
 | `direct_url` | `None` | Skips search and starts from this URL |
-| `search_backend` | `"serper"` | `"exa"` or `"parallel"` (keyless) |
+| `search_backend` | `"serper"` | `"exa"`, `"keenable"` or `"parallel"` (keyless) |
 | `models` | GPT-6 Luna, Gemini vision | LLM per stage, using LiteLLM model IDs |
 | `coverage_criteria` | `None` | Extra conditions the evidence must meet |
 | `extractor_guidance` | `None` | Refines what each source extractor keeps |
@@ -253,7 +253,7 @@ Every option, the single-URL `fetch()` helper, source caching and resource clean
 
 - Python 3.13
 - API keys for the configured model providers (Bedrock and Gemini with the default models)
-- A Serper or Exa API key for search mode (Parallel needs none)
+- A Serper, Exa or Keenable API key for search mode (Parallel needs none)
 - Chromium setup for rendered pages, interactive sites, and browser fallbacks
 
 ## Contributing

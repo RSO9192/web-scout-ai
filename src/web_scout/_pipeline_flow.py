@@ -276,7 +276,7 @@ async def _rerank_followup_urls(
 
 
 def _build_search_backend(search_backend: str):
-    from .search_backends import ExaBackend, ParallelBackend, SerperBackend
+    from .search_backends import ExaBackend, KeenableBackend, ParallelBackend, SerperBackend
 
     if search_backend == "serper":
         key = os.getenv("SERPER_API_KEY", "")
@@ -293,9 +293,15 @@ def _build_search_backend(search_backend: str):
     if search_backend == "parallel":
         return ParallelBackend()
 
+    if search_backend == "keenable":
+        key = os.getenv("KEENABLE_API_KEY", "")
+        if not key:
+            raise ValueError("search_backend='keenable' requires KEENABLE_API_KEY env var")
+        return KeenableBackend(key)
+
     raise ValueError(
         f"Unknown search_backend={search_backend!r}. "
-        "Currently supported: 'serper', 'exa', 'parallel'. "
+        "Currently supported: 'serper', 'exa', 'parallel', 'keenable'. "
         "See SearchBackend in search_backends.py to add a new backend."
     )
 
