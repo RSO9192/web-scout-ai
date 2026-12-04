@@ -263,6 +263,51 @@ async def test_release_closes_only_when_last_pipeline_exits():
     await ss.release_stealth_sessions()
     assert not FakeSession.instances[0].closed  # sibling still active
     await ss.release_stealth_sessions()
-    assert not FakeSession.instances[0].closed  # retained for the next research call
+    assert FakeSession.instances[0].closed
     await ss.close_stealthy_sessions()
     assert FakeSession.instances[0].closed
+
+
+async def test_cancelled_prewarm_finishes_startup_and_closes_session(monkeypatch):
+    entered, finish_start = asyncio.Event(), asyncio.Event()
+
+    async def start(session):
+        entered.set()
+        await finish_start.wait()
+        session.started = True
+
+    monkeypatch.setattr(FakeSession, "start", start)
+    state = ss._loop_state()
+    prewarm = asyncio.create_task(ss.prewarm_host("https://warming.example.org"))
+    await entered.wait()
+    prewarm.cancel()
+    await asyncio.sleep(0)
+    assert not prewarm.done()
+    finish_start.set()
+    with pytest.raises(asyncio.CancelledError):
+        await prewarm
+    assert FakeSession.instances[0].started and FakeSession.instances[0].closed
+    assert not state.sessions and state.idle_handle is None
+
+
+async def test_final_pipeline_waits_for_an_idle_close_already_started(monkeypatch):
+    entered, finish_close = asyncio.Event(), asyncio.Event()
+
+    async def close(session):
+        entered.set()
+        await finish_close.wait()
+        session.closed = True
+
+    monkeypatch.setattr(FakeSession, "close", close)
+    await ss.fetch_via_session("https://idle.example.org")
+    state = ss._loop_state()
+    state.sessions["idle.example.org"].touched -= 121
+    state.idle_task = asyncio.create_task(ss._close_idle(state))
+    await entered.wait()
+    ss.acquire_stealth_sessions()
+    release = asyncio.create_task(ss.release_stealth_sessions())
+    await asyncio.sleep(0)
+    assert not release.done()
+    finish_close.set()
+    await release
+    assert FakeSession.instances[0].closed and state.idle_handle is None

@@ -26,7 +26,7 @@ from ._data_sources import (
     cap_sources,
     inline_json_sources,
 )
-from .constants import BINARY_CONTENT_TYPES, IMAGE_CONTENT_TYPES, PDF_MAGIC_BYTES
+from .constants import BINARY_CONTENT_TYPES, IMAGE_CONTENT_TYPES
 from .context import URLContext
 from .page_classifier import looks_like_pdf_resource
 from .types import FetchResult
@@ -41,6 +41,7 @@ from .utils import (
     resolve_document_download_url,
     resolve_primary_pdf_url,
     sniff_document_payload,
+    trim_to_pdf_header,
     unsupported_legacy_document_reason,
     with_request_context,
 )
@@ -329,7 +330,7 @@ class ScraplingFetcher(Fetcher):
                         )
                     raise
                 finally:
-                    capture.detach()
+                    await capture.detach()
             except Exception as e:
                 exc_str = str(e)
                 if dashboard_fallback is not None:
@@ -371,8 +372,11 @@ class ScraplingFetcher(Fetcher):
 
         raw_body = _as_bytes(getattr(resp, "body", None))
         # MDPI and similar hosts send a PDF with no Content-Type, or as octet-stream.
-        if raw_body and raw_body.startswith(PDF_MAGIC_BYTES) and ct in ("", "application/octet-stream"):
-            ct = "application/pdf"
+        pdf_body = trim_to_pdf_header(raw_body) if raw_body else None
+        if pdf_body is not None:
+            raw_body = pdf_body
+            if ct in ("", "application/octet-stream"):
+                ct = "application/pdf"
 
         # Classify as binary or text
         is_binary = any(ct.startswith(t) for t in BINARY_CONTENT_TYPES + IMAGE_CONTENT_TYPES) or (
@@ -476,8 +480,8 @@ async def fetch_pdf(
 ) -> bytes:
     """Fetch *url* and return the PDF bytes.
 
-    Thin wrapper around :func:`fetch`. The body must start with
-    :data:`PDF_MAGIC_BYTES` (``b"%PDF"``).
+    Thin wrapper around :func:`fetch`. Returns the body starting at the PDF
+    header if the marker fits within the first 16 bytes.
 
     Raises:
         RuntimeError: The fetch failed, or the response body is not a PDF.
@@ -493,6 +497,7 @@ async def fetch_pdf(
                 response_headers=result.headers,
             )
         )
-    if result.body and result.body.startswith(PDF_MAGIC_BYTES):
-        return result.body
+    pdf_bytes = trim_to_pdf_header(result.body) if result.body else None
+    if pdf_bytes is not None:
+        return pdf_bytes
     raise RuntimeError(f"response is not a PDF: {url}")

@@ -275,6 +275,12 @@ def is_json(text: str) -> bool:
         return False
 
 
+def trim_to_pdf_header(data: bytes) -> bytes | None:
+    """Return bytes starting at a PDF header that fits within the first 16 bytes."""
+    start = data.find(PDF_MAGIC_BYTES, 0, 16)
+    return data[start:] if start >= 0 else None
+
+
 def sniff_document_payload(
     payload: bytes,
     *,
@@ -283,7 +289,7 @@ def sniff_document_payload(
 ) -> bool:
     if not payload:
         return False
-    if payload[:4] == PDF_MAGIC_BYTES:
+    if trim_to_pdf_header(payload) is not None:
         return True
     if payload[:4] == b"PK\x03\x04":
         ct = normalize_content_type(content_type)

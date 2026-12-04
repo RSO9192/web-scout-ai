@@ -18,6 +18,8 @@ import re
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from .utils import trim_to_pdf_header
+
 logger = logging.getLogger(__name__)
 
 _SAMPLE_BYTES = 32_768
@@ -34,7 +36,7 @@ def akamai_interstitial_solution(body: bytes | str) -> dict[str, Any] | None:
     Returns ``None`` for PDF bytes and for ordinary HTML.
     """
     if isinstance(body, bytes):
-        if body.startswith(b"%PDF") or b"bm-verify" not in body[:_SAMPLE_BYTES]:
+        if trim_to_pdf_header(body) is not None or b"bm-verify" not in body[:_SAMPLE_BYTES]:
             return None
         text = body[:_SAMPLE_BYTES].decode("utf-8", "replace")
     else:

@@ -15,6 +15,7 @@ from openai.types.shared.reasoning import Reasoning
 
 from web_scout.config import FOLLOWUP_HEURISTICS
 
+from ._async import cancel_and_wait
 from ._classification import ClassificationError
 from ._classification import backend as classification_backend
 from ._classification import coverage as jev_coverage
@@ -101,9 +102,19 @@ def _normalize_planned_code(value: Optional[str], *, label: str) -> Optional[str
     return None
 
 
-async def _gather_scrapes(tasks: list) -> list:
+async def _gather_scrapes(coroutines: list) -> list:
     """Run scrape coroutines concurrently; concurrency is bounded inside the scrape tool."""
-    return await asyncio.gather(*tasks)
+    tasks = [asyncio.create_task(coroutine) for coroutine in coroutines]
+    group = asyncio.gather(*tasks)
+    try:
+        return await asyncio.shield(group)
+    except BaseException:
+        try:
+            await cancel_and_wait(tasks)
+        finally:
+            if group.done() and not group.cancelled():
+                group.exception()
+        raise
 
 
 def _looks_like_document_followup(url: str) -> bool:
@@ -1252,80 +1263,80 @@ async def _run_search_mode_impl(
     warmups = [
         asyncio.create_task(prewarm_host("https://" + _normalize_domain(host))) for host in (include_domains or [])[:3]
     ]
-    for task in warmups:
-        task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+    try:
+        for iteration in range(depth["max_iterations"]):
+            if tracker.scrape_count >= SCRAPE_LIMIT:
+                logger.info("[pipeline] scrape limit %d reached; skipping remaining search rounds", SCRAPE_LIMIT)
+                break
+            logger.info("[pipeline] starting search iteration %d", iteration + 1)
 
-    for iteration in range(depth["max_iterations"]):
-        if tracker.scrape_count >= SCRAPE_LIMIT:
-            logger.info("[pipeline] scrape limit %d reached; skipping remaining search rounds", SCRAPE_LIMIT)
-            break
-        logger.info("[pipeline] starting search iteration %d", iteration + 1)
-
-        if iteration > 0 and not state.needs_new_searches:
-            iteration_result = await _scrape_backlog_urls(
-                scrape_tool,
-                state.promising_urls_from_evaluator,
-            )
-        else:
-            iteration_result = await search_and_scrape_iteration(
-                query=query,
-                include_domains=include_domains,
-                # Sorted for determinism; backends without native exclusion
-                # ignore this and the post-search URL filter covers them.
-                exclude_domains=sorted(exclude_domains) if exclude_domains else None,
-                depth=depth,
-                iteration=iteration,
-                missing_info=state.missing_info,
-                query_gen_agent=query_gen_agent,
-                backend=backend,
-                tracker=tracker,
-                scrape_tool=scrape_tool,
-                selector_model=search_selector_model,
-            )
-
-        if classification_backend() == "jev":
-            state.requirements = getattr(query_gen_agent, "_research_requirements", None) or [query]
-        if include_domains:
-            await _deepen_domain_iteration(
-                query=query,
-                include_domains=include_domains,
-                depth=depth,
-                followup_model=followup_model,
-                followup_backend=followup_backend,
-                tracker=tracker,
-                scrape_tool=scrape_tool,
-                iteration_result=iteration_result,
-            )
-        else:
-            # Leave every later round its full search allowance so follow-ups never starve it.
-            reserve = depth["urls_followup"] * (depth["max_iterations"] - 1 - iteration)
-            cap = min(depth["urls_followup"], SCRAPE_LIMIT - tracker.scrape_count - reserve)
-            if cap > 0:
-                # Pages from this wave are not mined again: one follow-up wave per round.
-                await _follow_extractor_links(
+            if iteration > 0 and not state.needs_new_searches:
+                iteration_result = await _scrape_backlog_urls(
+                    scrape_tool,
+                    state.promising_urls_from_evaluator,
+                )
+            else:
+                iteration_result = await search_and_scrape_iteration(
                     query=query,
-                    iteration_result=iteration_result,
-                    cap=cap,
+                    include_domains=include_domains,
+                    # Sorted for determinism; backends without native exclusion
+                    # ignore this and the post-search URL filter covers them.
+                    exclude_domains=sorted(exclude_domains) if exclude_domains else None,
+                    depth=depth,
+                    iteration=iteration,
+                    missing_info=state.missing_info,
+                    query_gen_agent=query_gen_agent,
+                    backend=backend,
+                    tracker=tracker,
+                    scrape_tool=scrape_tool,
+                    selector_model=search_selector_model,
+                )
+
+            if classification_backend() == "jev":
+                state.requirements = getattr(query_gen_agent, "_research_requirements", None) or [query]
+            if include_domains:
+                await _deepen_domain_iteration(
+                    query=query,
+                    include_domains=include_domains,
+                    depth=depth,
                     followup_model=followup_model,
                     followup_backend=followup_backend,
                     tracker=tracker,
                     scrape_tool=scrape_tool,
-                    exclude_domains=exclude_domains,
+                    iteration_result=iteration_result,
                 )
+            else:
+                # Leave every later round its full search allowance so follow-ups never starve it.
+                reserve = depth["urls_followup"] * (depth["max_iterations"] - 1 - iteration)
+                cap = min(depth["urls_followup"], SCRAPE_LIMIT - tracker.scrape_count - reserve)
+                if cap > 0:
+                    # Pages from this wave are not mined again: one follow-up wave per round.
+                    await _follow_extractor_links(
+                        query=query,
+                        iteration_result=iteration_result,
+                        cap=cap,
+                        followup_model=followup_model,
+                        followup_backend=followup_backend,
+                        tracker=tracker,
+                        scrape_tool=scrape_tool,
+                        exclude_domains=exclude_domains,
+                    )
 
-        if iteration >= depth["max_iterations"] - 1 or tracker.scrape_count >= SCRAPE_LIMIT:
-            continue
+            if iteration >= depth["max_iterations"] - 1 or tracker.scrape_count >= SCRAPE_LIMIT:
+                continue
 
-        if await evaluate_search_coverage(
-            query=query,
-            include_domains=include_domains,
-            depth=depth,
-            evaluator_agent=evaluator_agent,
-            tracker=tracker,
-            exclude_domains=exclude_domains,
-            state=state,
-        ):
-            break
+            if await evaluate_search_coverage(
+                query=query,
+                include_domains=include_domains,
+                depth=depth,
+                evaluator_agent=evaluator_agent,
+                tracker=tracker,
+                exclude_domains=exclude_domains,
+                state=state,
+            ):
+                break
+    finally:
+        await cancel_and_wait(warmups)
 
 
 def _assemble_research_result(tracker: ResearchTracker, *, synthesis: str) -> WebResearchResult:

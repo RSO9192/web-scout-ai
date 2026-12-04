@@ -12,6 +12,8 @@ import time
 from html import unescape
 from urllib.parse import urljoin, urlsplit
 
+from web_scout._async import cancel_and_wait
+
 from ._data_sources import (
     _MAX_BYTES_PER_PAGE,
     _MAX_BYTES_PER_SOURCE,
@@ -136,8 +138,7 @@ class NetworkCapture:
             if self._pending:
                 await asyncio.wait(set(self._pending), timeout=max(0.0, deadline - time.monotonic()))
         finally:
-            page.remove_listener("response", self._on_response)
-            self._cancel_pending()
+            await self.detach()
             self.sources = [
                 DataSource(f"D{i + 1}", s.url, s.kind, s.content_type, s.body, s.size)
                 for i, s in enumerate(self._captured[k] for k in sorted(self._captured))
@@ -150,21 +151,18 @@ class NetworkCapture:
                 self.final_url,
             )
 
-    def _cancel_pending(self) -> None:
-        for task in self._pending:
-            task.cancel()
-
-    def detach(self) -> None:
-        """Remove the listener and cancel body reads if ``page_action`` never finished.
+    async def detach(self) -> None:
+        """Remove the listener and drain body reads.
 
         Covers a failed readiness wait, a browser error or the dashboard render budget expiring.
         """
-        self._cancel_pending()
-        if self._page is not None:
+        page, self._page = self._page, None
+        if page is not None:
             try:
-                self._page.remove_listener("response", self._on_response)
+                page.remove_listener("response", self._on_response)
             except Exception:
                 pass
+        await cancel_and_wait(self._pending)
 
 
 def _download_links(html: str, page_url: str) -> list[tuple[str, DataSourceKind]]:

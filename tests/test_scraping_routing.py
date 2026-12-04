@@ -5,8 +5,10 @@ function in ``_parser.py``) and ``FetchResult`` instead of the removed
 ``plan._validate_url`` / ``ScrapeStrategy`` API.
 """
 
+import base64
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -353,6 +355,35 @@ async def test_browser_preferred_pdf_download_retains_http_fallbacks(monkeypatch
 
     assert error is None
     assert pdf_bytes == b"%PDF-1.7 mock data"
+
+
+@pytest.mark.parametrize("prefix", [b"\t\n", b"\xef\xbb\xbf", b"\xbfW\x03\x00" * 2, b"x" * 12, b"x" * 13])
+async def test_download_handlers_share_pdf_header_window(monkeypatch, prefix):
+    from web_scout.scraping import _akamai, _resources
+    from web_scout.scraping import _download as dl
+
+    pdf = b"%PDF-1.7 mock data"
+    payload = prefix + pdf
+    expected = pdf if len(prefix) <= 12 else None
+    url = "https://example.org/report.pdf"
+    interstitial = AsyncMock(return_value=None)
+    monkeypatch.setattr(_akamai, "follow_akamai_interstitial", interstitial)
+    monkeypatch.setattr(_resources, "binary_session", object)
+    monkeypatch.setattr(dl._ScraplingFetcher, "_read", AsyncMock(return_value=payload))
+    monkeypatch.setattr(dl, "_urllib_download_sync", lambda url: (payload, "application/pdf"))
+
+    async def browser_fetch(url, **kwargs):
+        page = SimpleNamespace(url=url, evaluate=AsyncMock(return_value=base64.b64encode(payload)))
+        await kwargs["page_action"](page)
+
+    monkeypatch.setattr(dl, "stealthy_fetch", browser_fetch)
+    assert await dl._ScraplingFetcher()._attempt(url) == expected
+    assert await dl._UrllibDownloader()._attempt(url) == expected
+    assert await dl._StealthyBrowser()._attempt(url) == expected
+    if expected is not None:
+        interstitial.assert_not_awaited()
+    else:
+        interstitial.assert_awaited_once()
 
 
 class _FakePdfViewerPage:

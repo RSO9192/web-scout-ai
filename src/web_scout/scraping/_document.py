@@ -33,7 +33,7 @@ from ._download import download_pdf
 from ._markdown import append_links
 from .page_classifier import looks_like_pdf_resource
 from .types import PdfDocumentLayout, PdfPageSpan, PdfSectionSpan, SourceArtifact
-from .utils import unsupported_legacy_document_reason
+from .utils import trim_to_pdf_header, unsupported_legacy_document_reason
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +259,18 @@ async def _convert_pdf_to_markdown(
     return markdown, layout
 
 
+async def parse_pdf_artifact(
+    pdf_bytes: bytes, url: str, max_pdf_pages: int, *, vision_model: str | None
+) -> SourceArtifact:
+    """Build the normal source artifact from an already downloaded PDF."""
+    content, layout = await _convert_pdf_to_markdown(pdf_bytes, url, max_pdf_pages, vision_model=vision_model)
+    content = append_links(content, None)
+    title = layout.document_title or _filename_title(url)
+    if is_low_text(content, min_chars=ROUTING_HEURISTICS.min_pdf_text_chars):
+        return SourceArtifact(kind="binary", title=title, binary_bytes=pdf_bytes, mime_type="application/pdf")
+    return SourceArtifact(kind="text", title=title, text_content=content, mime_type="application/pdf", layout=layout)
+
+
 async def scrape_document(
     url: str,
     *,
@@ -268,6 +280,7 @@ async def scrape_document(
     needs_browser: bool = False,
     prefetched_bytes: bytes | None = None,
     vision_model: str | None = None,
+    defer_pdf_conversion: bool = False,
 ) -> Tuple[SourceArtifact, Optional[str]]:
     """Extract content from a document URL.
 
@@ -281,41 +294,21 @@ async def scrape_document(
     if unsupported:
         return SourceArtifact(kind="text", title=title), f"Skipped: {unsupported}"
 
-    is_pdf = await _resolve_is_pdf(url, known_content_type, known_content_disposition, needs_browser=needs_browser)
+    pdf_bytes = trim_to_pdf_header(prefetched_bytes) if prefetched_bytes else None
+    is_pdf = pdf_bytes is not None or await _resolve_is_pdf(
+        url, known_content_type, known_content_disposition, needs_browser=needs_browser
+    )
 
     if is_pdf:
-        pdf_bytes = prefetched_bytes if prefetched_bytes and prefetched_bytes.startswith(b"%PDF") else None
         error = None
         if pdf_bytes is None:
             pdf_bytes, error = await download_pdf(url, needs_browser=needs_browser)
         if error or not pdf_bytes:
             return SourceArtifact(kind="text", title=title), error or "PDF download returned empty bytes"
 
-        content, layout = await _convert_pdf_to_markdown(
-            pdf_bytes,
-            url,
-            max_pdf_pages,
-            vision_model=vision_model,
-        )
-        content = append_links(content, None)
-        title = layout.document_title or title
-
-        if is_low_text(content, min_chars=ROUTING_HEURISTICS.min_pdf_text_chars):
-            # Scanned / image-only PDF: return raw bytes for optional vision extraction
-            return SourceArtifact(
-                kind="binary",
-                title=title,
-                binary_bytes=pdf_bytes,
-                mime_type="application/pdf",
-            ), None
-
-        return SourceArtifact(
-            kind="text",
-            title=title,
-            text_content=content,
-            mime_type="application/pdf",
-            layout=layout,
-        ), None
+        if defer_pdf_conversion:
+            return SourceArtifact(kind="binary", title=title, binary_bytes=pdf_bytes, mime_type="application/pdf"), None
+        return await parse_pdf_artifact(pdf_bytes, url, max_pdf_pages, vision_model=vision_model), None
 
     # Non-PDF office documents (DOCX, PPTX, XLSX) — let docling fetch and convert
     from docling.document_converter import DocumentConverter

@@ -28,11 +28,8 @@ from web_scout.tools.outcomes import (
     render_failed_extractor_output,
     render_successful_extractor_output,
 )
-from web_scout.tools.session_cache import (
-    get_or_fetch_session_source_artifact,
-    make_source_cache_key,
-)
-from web_scout.tools.types import CachedSourceArtifact, ExtractorOutput, SourceCacheKey
+from web_scout.tools.session_cache import get_or_fetch_session_source_artifact
+from web_scout.tools.types import CachedSourceArtifact, ExtractorOutput
 
 
 class _FakeRunResult:
@@ -451,33 +448,6 @@ async def test_session_source_cache_does_not_store_failures(monkeypatch):
     assert second_error is not None
     assert call_count == 2
 
-
-def test_source_cache_key_distinguishes_pdf_page_limits():
-    key_50 = make_source_cache_key(
-        url="https://example.org/report.pdf",
-        wait_for=None,
-        max_pdf_pages=50,
-        cache_pdf_pages=True,
-    )
-    key_10 = make_source_cache_key(
-        url="https://example.org/report.pdf",
-        wait_for=None,
-        max_pdf_pages=10,
-        cache_pdf_pages=True,
-    )
-    html_key = make_source_cache_key(
-        url="https://example.org/report",
-        wait_for="#chart",
-        max_pdf_pages=50,
-    )
-
-    assert key_50 != key_10
-    assert key_50 == SourceCacheKey(
-        url="https://example.org/report.pdf",
-        wait_for="",
-        max_pdf_pages=50,
-    )
-    assert html_key.wait_for == "#chart"
 
 
 def test_classify_failure_action_blocked_domain():

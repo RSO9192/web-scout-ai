@@ -18,9 +18,11 @@ from collections.abc import Sequence
 from typing import Any, Dict, Optional
 
 import litellm
-from agents import Agent, ModelSettings, Runner, Tool, function_tool
+from agents import Agent, FunctionTool, ModelSettings, Runner, Tool, function_tool
+from agents.tool import ToolContext
 from pydantic import BaseModel
 
+from web_scout._async import cancel_and_wait, finish_cleanup
 from web_scout.config import EXTRACTOR_HEURISTICS
 from web_scout.scraping._data_sources import DataSource
 
@@ -289,6 +291,32 @@ def format_research_query(query: str, requirements: Sequence[str]) -> str:
     return f"{query}\nResearch requirements:\n{numbered}"
 
 
+@dataclasses.dataclass
+class _ExtractorAgent(Agent[Any]):
+    tool_calls: set[asyncio.Task[Any]] = dataclasses.field(default_factory=set, init=False)
+    accepting_tools: bool = dataclasses.field(default=True, init=False)
+
+    def track_tool(self, tool: FunctionTool) -> None:
+        original = tool.on_invoke_tool
+
+        async def invoke(context: ToolContext[Any], arguments: str) -> Any:
+            if not self.accepting_tools:
+                raise asyncio.CancelledError
+            current = asyncio.current_task()
+            assert current is not None
+            self.tool_calls.add(current)
+            try:
+                return await original(context, arguments)
+            finally:
+                self.tool_calls.discard(current)
+
+        tool.on_invoke_tool = invoke
+
+    async def drain_tools(self) -> None:
+        self.accepting_tools = False
+        await cancel_and_wait(self.tool_calls)
+
+
 async def run_with_retry(agent: Agent, input_text: str, max_turns: int = 30) -> Any:
     """Run Runner.run() with exponential backoff on transient LLM errors."""
     last_exc: Exception = RuntimeError("unreachable")
@@ -297,7 +325,13 @@ async def run_with_retry(agent: Agent, input_text: str, max_turns: int = 30) -> 
             from web_scout.scraping._resources import model_admission
 
             async with model_admission():
-                return await Runner.run(agent, input_text, max_turns=max_turns)
+                if isinstance(agent, _ExtractorAgent):
+                    agent.accepting_tools = True
+                try:
+                    return await Runner.run(agent, input_text, max_turns=max_turns)
+                finally:
+                    if isinstance(agent, _ExtractorAgent):
+                        await agent.drain_tools()
         except _TRANSIENT_LLM_ERRORS as e:
             last_exc = e
             if delay is None:
@@ -398,7 +432,6 @@ def build_extractor_agent(
     from web_scout.scraping.page_classifier import (
         classify_prefetched_page_shape,
         looks_like_document_resource,
-        looks_like_pdf_resource,
     )
     from web_scout.scraping.utils import (
         is_blocked_domain,
@@ -493,7 +526,6 @@ def build_extractor_agent(
             vision_model=vision_model,
             exclude_domains=exclude_domains,
             max_pdf_pages=max_pdf_pages,
-            cache_pdf_pages=looks_like_pdf_resource(document_url),
         )
         if cache_error or cached_artifact is None:
             return f"[Document scrape failed: {cache_error}]"
@@ -513,6 +545,7 @@ def build_extractor_agent(
     _context_manager: list = [None]
     _page_holder: list = [None]
     _click_count: list = [0]
+    interactive_lock = asyncio.Lock()
 
     def _current_page_url() -> str:
         page_url = getattr(_page_holder[0], "url", None)
@@ -532,7 +565,7 @@ def build_extractor_agent(
             await _context_manager[0].__aexit__(None, None, None)
             _context_manager[0] = None
 
-    async def _ensure_interactive_page() -> Any:
+    async def _open_interactive_page() -> Any:
         if _page_holder[0] is not None:
             return _page_holder[0]
         try:
@@ -552,9 +585,13 @@ def build_extractor_agent(
             await wait_for_content(page, timeout_ms=EXTRACTOR_HEURISTICS.interactive_page_goto_timeout_ms)
             _page_holder[0] = page
             return page
-        except Exception:
-            await _close_interactive_session()
+        except BaseException:
+            await finish_cleanup(asyncio.create_task(_close_interactive_session()))
             raise
+
+    async def _ensure_interactive_page() -> Any:
+        async with interactive_lock:
+            return await _open_interactive_page()
 
     @function_tool
     async def list_interactive_elements() -> str:
@@ -746,7 +783,7 @@ def build_extractor_agent(
         url,
     )
 
-    agent = Agent(
+    agent = _ExtractorAgent(
         name="content_extractor",
         model=model,
         tools=agent_tools,
@@ -754,8 +791,14 @@ def build_extractor_agent(
         model_settings=ModelSettings(),
         instructions=instructions,
     )
+    for tool in agent_tools:
+        if isinstance(tool, FunctionTool):
+            agent.track_tool(tool)
 
     async def cleanup() -> None:
-        await _close_interactive_session()
+        try:
+            await agent.drain_tools()
+        finally:
+            await finish_cleanup(asyncio.create_task(_close_interactive_session()))
 
     return agent, cleanup

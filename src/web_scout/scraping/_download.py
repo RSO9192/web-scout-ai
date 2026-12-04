@@ -21,7 +21,8 @@ from urllib.request import Request, urlopen
 from web_scout.config import ROUTING_HEURISTICS
 
 from ._scrapling import stealthy_fetch
-from .constants import FETCH_HEADERS, PDF_MAGIC_BYTES
+from .constants import FETCH_HEADERS
+from .utils import trim_to_pdf_header
 
 logger = logging.getLogger(__name__)
 
@@ -87,11 +88,14 @@ class _ScraplingFetcher(_Downloader):
                 data = await self._read(session, url)
                 if data is None:
                     return None
-                if not data.startswith(PDF_MAGIC_BYTES):
-                    next_url = await follow_akamai_interstitial(session, url, data, impersonate="chrome")
-                    if next_url:
-                        data = await self._read(session, next_url)
-                return data if data and data.startswith(PDF_MAGIC_BYTES) else None
+                pdf_bytes = trim_to_pdf_header(data)
+                if pdf_bytes is not None:
+                    return pdf_bytes
+                next_url = await follow_akamai_interstitial(session, url, data, impersonate="chrome")
+                if not next_url:
+                    return None
+                data = await self._read(session, next_url)
+                return trim_to_pdf_header(data) if data is not None else None
         except Exception as exc:
             logger.debug("[download] pooled HTTP failed: %s", exc)
             return None
@@ -118,10 +122,10 @@ class _UrllibDownloader(_Downloader):
     async def _attempt(self, url: str) -> Optional[bytes]:
         try:
             data, content_type = await asyncio.to_thread(_urllib_download_sync, url)
-            if data[:4] != PDF_MAGIC_BYTES:
+            pdf_bytes = trim_to_pdf_header(data)
+            if pdf_bytes is None:
                 logger.debug("[download] urllib: server returned non-PDF (ct=%s)", content_type)
-                return None
-            return data
+            return pdf_bytes
         except Exception as exc:
             logger.debug("[download] urllib failed: %s", exc)
             return None
@@ -174,10 +178,10 @@ class _StealthyBrowser(_Downloader):
                 page_action=read_pdf,
             )
             data = base64.b64decode(encoded[0]) if encoded and encoded[0] else b""
-            if not data.startswith(PDF_MAGIC_BYTES):
+            pdf_bytes = trim_to_pdf_header(data)
+            if pdf_bytes is None:
                 logger.debug("[download] stealthy browser: in-page fetch returned no PDF")
-                return None
-            return data
+            return pdf_bytes
         except Exception as exc:
             logger.debug("[download] stealthy browser fallback failed: %s", exc)
             return None

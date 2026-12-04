@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 from pdf_extractor_ai import split_pages
 
 from ._pipeline_rules import _build_exclude_domain_set
 from .config import ROUTING_HEURISTICS
 from .models import ParsedPdfPages
-from .result_cache import cache_locations, pdf_converter_version, use_result_cache
-from .scraping.page_classifier import looks_like_pdf_resource
+from .result_cache import use_result_cache
 from .scraping.types import PdfDocumentLayout
-from .tools.session_cache import get_or_fetch_session_source_artifact, make_source_cache_key
+from .tools.session_cache import get_or_fetch_session_source_artifact
 
 
 class PdfFetchError(RuntimeError):
@@ -58,47 +56,6 @@ def _build_section_by_page(layout: PdfDocumentLayout) -> dict[int, str]:
     return {page_num: label for page_num, (_level, label) in section_by_page.items()}
 
 
-async def _has_warm_pdf_url_cache_entry(
-    *,
-    url: str,
-    wait_for: Optional[str],
-    vision_model: Optional[str],
-    exclude_domains: Optional[frozenset[str]],
-    max_pdf_pages: int,
-) -> bool:
-    """Check whether an extensionless URL already has a warm cache_pdf_pages=True entry."""
-    from prefect.cache_policies import INPUTS
-    from prefect.filesystems import LocalFileSystem
-    from prefect.results import ResultStore
-
-    key_obj = make_source_cache_key(
-        url=url,
-        wait_for=wait_for,
-        max_pdf_pages=max_pdf_pages,
-        cache_pdf_pages=True,
-    )
-    records, results = cache_locations("url")
-    policy = (INPUTS - "fetch_max_pdf_pages").configure(key_storage=records)
-    inputs = {
-        "url": key_obj.url,
-        "wait_for_selector": key_obj.wait_for,
-        "max_pdf_pages": key_obj.max_pdf_pages,
-        "vision_model": vision_model or "",
-        "exclude_domains": tuple(sorted(exclude_domains or ())),
-        "fetch_max_pdf_pages": max_pdf_pages,
-        "data_capture_version": 1,
-        "converter_version": pdf_converter_version(),
-    }
-    cache_key = policy.compute_key(cast(Any, None), inputs, {})
-    if not cache_key:
-        return False
-    store = ResultStore(
-        result_storage=LocalFileSystem(basepath=str(results)) if isinstance(results, Path) else results,
-        metadata_storage=LocalFileSystem(basepath=str(records)) if isinstance(records, Path) else records,
-    )
-    return bool(await store.aexists(cache_key))
-
-
 async def get_pdf_pages(
     url: str,
     *,
@@ -113,7 +70,7 @@ async def get_pdf_pages(
 ) -> Optional[ParsedPdfPages]:
     """Return per-page clean markdown and section headings for a readable PDF URL.
 
-    Reuses ``~/.cache/web-scout`` (both ``url-cache`` and ``pdf-cache``) when
+    Reuses ``~/.cache/web-scout`` (PDF downloads and conversions) when
     already populated by ``run_web_research``, and fetches + converts via the
     shared single-worker ``PdfExtractor`` on cache miss.
 
@@ -133,25 +90,12 @@ async def get_pdf_pages(
         refresh_pdf_cache=refresh_pdf_cache,
         refresh_url_cache=refresh_url_cache,
     ):
-        is_pdf_url = looks_like_pdf_resource(url)
-        cache_pdf_pages = is_pdf_url
-        if not is_pdf_url and not refresh_url_cache:
-            if await _has_warm_pdf_url_cache_entry(
-                url=url,
-                wait_for=wait_for,
-                vision_model=vision_model,
-                exclude_domains=excluded,
-                max_pdf_pages=max_pdf_pages,
-            ):
-                cache_pdf_pages = True
-
         cached, error = await get_or_fetch_session_source_artifact(
             url=url,
             wait_for=wait_for,
             vision_model=vision_model,
             exclude_domains=excluded,
             max_pdf_pages=max_pdf_pages,
-            cache_pdf_pages=cache_pdf_pages,
         )
 
     if error or cached is None:

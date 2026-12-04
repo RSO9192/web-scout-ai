@@ -406,8 +406,7 @@ async def test_detach_cancels_pending_body_reads():
     await cap.page_setup(page)
     page.emit_all()
     (task,) = cap._pending
-    cap.detach()
-    await asyncio.sleep(0)
+    await cap.detach()
     assert task.cancelled() and page.handlers == []
 
 

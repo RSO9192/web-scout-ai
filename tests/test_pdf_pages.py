@@ -96,6 +96,10 @@ async def _async_val(value):
 @pytest.mark.asyncio
 async def test_scraper_tracks_has_pdf_pages_for_readable_scanned_and_html(monkeypatch):
     markdown, layout = _sample_bannered_pdf_markdown()
+    monkeypatch.setattr(
+        "web_scout.scraping._document._convert_pdf_to_markdown",
+        lambda *args, **kwargs: _async_val(("", PdfDocumentLayout(document_title="Scanned Gazette"))),
+    )
 
     async def _fake_extract_pdf(**kwargs):
         return "National Soil Assessment", "Erosion rate is 12.0 [p. 2].", (2,)
@@ -248,7 +252,6 @@ async def test_get_pdf_pages_reuses_warm_cache_for_pdf_extensionless_and_direct_
         vision_model="openai.gpt-6-luna",
         exclude_domains=excluded_open,
         max_pdf_pages=80,
-        cache_pdf_pages=True,
     )
     assert calls["n"] == 1
 
@@ -268,7 +271,7 @@ async def test_get_pdf_pages_reuses_warm_cache_for_pdf_extensionless_and_direct_
     assert parsed.section_by_page[1] == "National Soil Assessment > 1 Introduction"
     assert parsed.section_by_page[2] == "National Soil Assessment > 1 Introduction > 1.1 Plot Methodology"
 
-    # 2. Warm cache for extensionless repository bitstream URL cached with cache_pdf_pages=True
+    # 2. Warm cache for extensionless repository bitstream URL
     bitstream_url = "https://repo.example.org/bitstreams/99a8b7/download"
     await get_or_fetch_session_source_artifact(
         url=bitstream_url,
@@ -276,7 +279,6 @@ async def test_get_pdf_pages_reuses_warm_cache_for_pdf_extensionless_and_direct_
         vision_model="openai.gpt-6-luna",
         exclude_domains=excluded_open,
         max_pdf_pages=80,
-        cache_pdf_pages=True,
     )
     assert calls["n"] == 2
 
@@ -299,7 +301,6 @@ async def test_get_pdf_pages_reuses_warm_cache_for_pdf_extensionless_and_direct_
         vision_model="gemini/gemini-3.7-flash",
         exclude_domains=excluded_direct,
         max_pdf_pages=80,
-        cache_pdf_pages=True,
     )
     assert calls["n"] == 3
 
@@ -316,6 +317,10 @@ async def test_get_pdf_pages_reuses_warm_cache_for_pdf_extensionless_and_direct_
 
 @pytest.mark.asyncio
 async def test_get_pdf_pages_distinguishes_permanent_none_from_transient_errors(monkeypatch):
+    monkeypatch.setattr(
+        "web_scout.scraping._document._convert_pdf_to_markdown",
+        lambda *args, **kwargs: _async_val(("", PdfDocumentLayout(document_title="Scanned"))),
+    )
     async def _fake_fetch(url, **kwargs):
         if "not-found" in url:
             return (

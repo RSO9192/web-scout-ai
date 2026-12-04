@@ -26,6 +26,8 @@ from typing import Any, Dict
 from urllib.parse import urlparse
 from weakref import WeakKeyDictionary
 
+from web_scout._async import finish_cleanup
+
 logger = logging.getLogger(__name__)
 
 MAX_SESSIONS = 3
@@ -68,7 +70,8 @@ class _LoopState:
     counter: Any = field(default_factory=itertools.count)
     active_pipelines: int = 0
     creation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    idle_handle: Any = None
+    idle_handle: asyncio.TimerHandle | None = None
+    idle_task: asyncio.Task[None] | None = None
     closed: bool = False
 
 
@@ -86,7 +89,7 @@ def _loop_state() -> _LoopState:
 
 async def _close_entry(host: str, entry: _Entry) -> None:
     try:
-        await entry.session.close()
+        await finish_cleanup(asyncio.ensure_future(entry.session.close()))
     except Exception as exc:  # closing must never mask the original failure
         logger.debug("[stealth-session] close failed for %s: %s", host, exc)
 
@@ -117,8 +120,9 @@ async def _get_or_create(state: _LoopState, host: str, session_kwargs: dict) -> 
                     break  # all busy — accept overshoot
             session = _session_factory(max_pages=SESSION_MAX_PAGES, retries=1, **session_kwargs)
             try:
-                await session.start()
-            except Exception:
+                # The driver is launched before Scrapling has a handle it can close.
+                await finish_cleanup(asyncio.ensure_future(session.start()))
+            except BaseException:
                 # Launch failed: nothing was registered yet, so close the
                 # partially-constructed session directly to avoid leaking it.
                 await _close_entry(host, _Entry(session=session, last_used=0))
@@ -169,21 +173,41 @@ async def fetch_via_session(url: str, **kwargs: Any):
             _schedule_idle_close(state)
 
 
-def _schedule_idle_close(state):
+def _cancel_idle_timer(state: _LoopState) -> None:
     if state.idle_handle is not None:
         state.idle_handle.cancel()
+        state.idle_handle = None
+
+
+def _schedule_idle_close(state: _LoopState) -> None:
+    _cancel_idle_timer(state)
+    if state.active_pipelines or not state.sessions or state.closed:
+        return
     loop = asyncio.get_running_loop()
-    state.idle_handle = loop.call_later(120, lambda: loop.create_task(_close_idle(state)))
+
+    def start_close() -> None:
+        state.idle_handle = None
+        state.idle_task = loop.create_task(_close_idle(state))
+
+    state.idle_handle = loop.call_later(120, start_close)
 
 
-async def _close_idle(state):
+async def _close_idle(state: _LoopState) -> None:
     async with state.creation_lock:
+        if state.active_pipelines or state.closed:
+            return
         for host, entry in list(state.sessions.items()):
             if not entry.in_flight and time.monotonic() - entry.touched >= 120:
                 state.sessions.pop(host, None)
                 await _close_entry(host, entry)
-    if state.sessions:
-        _schedule_idle_close(state)
+    _schedule_idle_close(state)
+
+
+async def _drain_idle_close(state: _LoopState) -> None:
+    _cancel_idle_timer(state)
+    if state.idle_task is not None:
+        await finish_cleanup(state.idle_task)
+    _cancel_idle_timer(state)
 
 
 async def prewarm_host(url):
@@ -205,13 +229,12 @@ async def close_stealthy_sessions() -> None:
     state = _registry.get(loop)
     if state is None:
         return
+    await _drain_idle_close(state)
     async with state.creation_lock:
-        if any(entry.in_flight for entry in state.sessions.values()):
+        if state.active_pipelines or any(entry.in_flight for entry in state.sessions.values()):
             raise RuntimeError("Cannot shut down browser sessions with active fetches")
         state.closed = True
         _registry.pop(loop, None)
-        if state.idle_handle is not None:
-            state.idle_handle.cancel()
         entries = list(state.sessions.items())
         state.sessions.clear()
     for host, entry in entries:
@@ -221,17 +244,27 @@ async def close_stealthy_sessions() -> None:
 def acquire_stealth_sessions() -> None:
     """Register a pipeline as a user of this loop's shared sessions.
 
-    Must be paired with ``release_stealth_sessions()``; idle sessions remain
-    reusable across pipelines until eviction or explicit shutdown.
+    Must be paired with ``release_stealth_sessions()``. Overlapping pipelines
+    share sessions until the last pipeline exits.
     """
-    _loop_state().active_pipelines += 1
+    state = _loop_state()
+    state.active_pipelines += 1
+    _cancel_idle_timer(state)
 
 
 async def release_stealth_sessions() -> None:
-    """Release one pipeline's claim and schedule idle eviction."""
+    """Release one pipeline's claim and close idle sessions at the final exit."""
     state = _registry.get(asyncio.get_running_loop())
     if state is None:
         return
     state.active_pipelines = max(0, state.active_pipelines - 1)
-    if state.active_pipelines == 0:
-        _schedule_idle_close(state)
+    if state.active_pipelines:
+        return
+    await _drain_idle_close(state)
+    async with state.creation_lock:
+        if state.active_pipelines or state.closed:
+            return
+        for host, entry in tuple(state.sessions.items()):
+            if not entry.in_flight:
+                state.sessions.pop(host)
+                await _close_entry(host, entry)

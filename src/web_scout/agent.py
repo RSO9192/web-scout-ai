@@ -21,6 +21,7 @@ Public API
 - ``run_web_research(query, models, ...)`` — full pipeline
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -386,13 +387,22 @@ async def run_web_research(
         followup_backend,
     )
 
+    from web_scout._async import finish_cleanup
     from web_scout.result_cache import use_result_cache
+    from web_scout.scraping._resources import acquire_interactive_browser, release_interactive_browser
     from web_scout.scraping._stealth_session import (
         acquire_stealth_sessions,
         release_stealth_sessions,
     )
 
+    async def release_browsers() -> None:
+        try:
+            await release_stealth_sessions()
+        finally:
+            await release_interactive_browser()
+
     acquire_stealth_sessions()
+    acquire_interactive_browser()
     try:
         with use_result_cache(
             cache_storage,
@@ -427,7 +437,7 @@ async def run_web_research(
                     evaluator_extra_prompt=evaluator_extra_prompt,
                 )
     finally:
-        await release_stealth_sessions()
+        await finish_cleanup(asyncio.create_task(release_browsers()))
 
     if not synthesize:
         return _assemble_research_result(tracker, synthesis="")

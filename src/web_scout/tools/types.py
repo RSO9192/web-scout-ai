@@ -10,15 +10,6 @@ from web_scout.scraping.types import PdfDocumentLayout
 
 
 @dataclass(frozen=True)
-class SourceCacheKey:
-    """Stable cache key for a query-agnostic source artifact."""
-
-    url: str
-    wait_for: str = ""
-    max_pdf_pages: int = 0
-
-
-@dataclass(frozen=True)
 class CachedSourceArtifact:
     """Query-agnostic source artifact persisted by the URL cache."""
 

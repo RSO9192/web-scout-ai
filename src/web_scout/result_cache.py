@@ -1,4 +1,4 @@
-"""Prefect-backed caches for PDF parses and URL fetches.
+"""Prefect-backed caches for PDF downloads, PDF parses, and URL fetches.
 
 Callers pass a writable Prefect block (for example a GCS bucket). When they do
 not, records are stored under ``~/.cache/web-scout`` and survive a new process.
@@ -19,7 +19,7 @@ import uuid
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterator
+from typing import Any, AsyncIterator, Iterator, cast
 
 os.environ.setdefault("PREFECT_LOGGING_TO_API_WHEN_MISSING_FLOW", "ignore")
 
@@ -137,6 +137,30 @@ def cache_locations(kind: str) -> tuple[Any, Any]:
     configured = _STORAGE.get()
     root = _with_prefix(configured, kind) if configured is not None else _default_root(kind)
     return _with_prefix(root, "records"), _with_prefix(root, "results")
+
+
+async def read_cached_result(kind: str, **inputs: Any) -> Any:
+    """Read an input-keyed result without invoking its task on a miss."""
+    from prefect.cache_policies import INPUTS
+    from prefect.filesystems import LocalFileSystem
+    from prefect.results import ResultStore
+
+    records, results = cache_locations(kind)
+    key = INPUTS.compute_key(cast(Any, None), inputs, {})
+    if key is None:
+        return None
+    store = ResultStore(
+        result_storage=LocalFileSystem(basepath=str(results)) if isinstance(results, Path) else results,
+        metadata_storage=LocalFileSystem(basepath=str(records)) if isinstance(records, Path) else records,
+        lock_manager=_lock_manager(),
+        cache_result_in_memory=False,
+    )
+    if not await store.aexists(key):
+        return None
+    try:
+        return (await store.aread(key)).result
+    except FileNotFoundError:
+        return None
 
 
 @asynccontextmanager

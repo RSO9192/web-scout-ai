@@ -113,7 +113,6 @@ def create_scrape_and_extract_tool(
                 _wait_for = wait_for if wait_for and wait_for.lower() not in ("null", "none", "") else None
 
                 from web_scout.scraping._parser import materialize_parse_result
-                from web_scout.scraping.page_classifier import looks_like_pdf_resource
                 from web_scout.scraping.types import ParseResult, SourceArtifact
 
                 page_rendered = ""
@@ -131,7 +130,6 @@ def create_scrape_and_extract_tool(
                     vision_model=vision_model,
                     exclude_domains=exclude_domains,
                     max_pdf_pages=max_pdf_pages,
-                    cache_pdf_pages=looks_like_pdf_resource(url),
                 )
                 if cache_error or cached_artifact is None:
                     page_rendered = f"[Scrape failed: {cache_error}]"
@@ -199,7 +197,6 @@ def create_scrape_and_extract_tool(
                                 vision_model=vision_model,
                                 exclude_domains=exclude_domains,
                                 max_pdf_pages=max_pdf_pages,
-                                cache_pdf_pages=True,
                             )
                             if (
                                 not pdf_error

@@ -247,9 +247,11 @@ class DefaultParser(Parser):
         *,
         vision_model: Optional[str] = None,
         max_pdf_pages: int = ROUTING_HEURISTICS.pdf_max_pages_default,
+        _defer_pdf_conversion: bool = False,
     ) -> None:
         self._vision_model = vision_model
         self._max_pdf_pages = max_pdf_pages
+        self._defer_pdf_conversion = _defer_pdf_conversion
 
     # ------------------------------------------------------------------
     # parse_html
@@ -375,6 +377,7 @@ class DefaultParser(Parser):
             needs_browser=result.used_browser,
             prefetched_bytes=result.body,
             vision_model=self._vision_model,
+            defer_pdf_conversion=self._defer_pdf_conversion,
         )
         title = artifact.title if artifact else result.url.rsplit("/", 1)[-1] or "Document"
 

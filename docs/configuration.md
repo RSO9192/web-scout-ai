@@ -202,9 +202,9 @@ result = await fetch("https://example.org/report.pdf")
 page = await fetch("https://example.org/article", wait_for="article")
 ```
 
-`result.body` is the raw response bytes for binary payloads such as PDFs and images. HTML and other text responses leave `body` as `None` and put the decoded page in `result.html_content`. Failures do not raise: `result.error` is set when the URL is rejected or the fetch fails, and `result.status` is outside the 2xx range for HTTP errors. Pass `exclude_domains` to skip hosts before any network call.
+`result.body` holds the bytes for binary payloads such as PDFs and images. HTML and other text responses leave `body` as `None` and put the decoded page in `result.html_content`. Failures do not raise: `result.error` is set when the URL is rejected or the fetch fails, and `result.status` is outside the 2xx range for HTTP errors. Pass `exclude_domains` to skip hosts before any network call.
 
-`PDF_MAGIC_BYTES` is `b"%PDF"`, the four-byte header every PDF file starts with. Check the body against it when you need to know whether the fetch returned a PDF. That is more reliable than `result.content_type`, which download URLs often report as `application/octet-stream`:
+`PDF_MAGIC_BYTES` is `b"%PDF"`. Web Scout trims any bytes preceding the marker when it fits within the first 16 bytes. Check the returned body against the marker to identify PDFs served with a generic content type such as `application/octet-stream`:
 
 ```python
 is_pdf = bool(result.body and result.body.startswith(PDF_MAGIC_BYTES))
@@ -244,9 +244,9 @@ Exclusions are applied natively by search backends that support them (Exa's `exc
 
 ## Source caching
 
-URL fetches and PDF parses are cached with Prefect. A second request for the same URL reuses the stored page or document. A second request for the same PDF bytes reuses the parse even when the URL is different. Query-specific extraction and synthesis still run each time.
+Prefect caches URL artifacts, PDF downloads, and PDF conversions. Research and `get_pdf_pages()` reuse PDF downloads for the same URL and `wait_for` selector. If the converter version changes, Web Scout uses the saved bytes to generate a fresh conversion. Entries from older releases may require one successful download to populate the PDF download cache. Query-specific extraction and synthesis still run each time.
 
-By default the cache is on disk at `~/.cache/web-scout` and survives a new process. Pass `cache_storage` to store both caches in a caller-supplied Prefect block, such as a GCS bucket:
+By default the cache is on disk at `~/.cache/web-scout` and survives a new process. Pass `cache_storage` to store the caches in a caller-supplied Prefect block, such as a GCS bucket:
 
 ```python
 from prefect_gcp.cloud_storage import GcsBucket
@@ -259,11 +259,11 @@ result = await run_web_research(
 )
 ```
 
-`refresh_pdf_cache=True` and `refresh_url_cache=True` recompute those entries. `cache=True` is still accepted and does not turn the cache off. Failed scrapes, final answers, query-specific summaries, and click-driven browser sessions are not cached. Concurrent workers wait rather than fetching or parsing the same URL or PDF at the same time.
+`refresh_pdf_cache=True` reruns PDF conversion using the saved bytes. `refresh_url_cache=True` fetches the source again. `cache=True` is still accepted and does not turn the cache off. Failed scrapes, final answers, query-specific summaries, and click-driven browser sessions are not cached. Concurrent workers wait rather than fetching or parsing the same URL or PDF at the same time.
 
 ## Resource reuse
 
-CPU PDF pipelines initialize on the first document and are reused. Browser and HTTP resources are reused on the same event loop; after requests finish, call `await web_scout.scraping.close_resources()` at application shutdown. See the [performance report](performance.md) for measurements, limits, benchmark commands and compatibility details.
+CPU PDF pipelines initialize on the first document and are reused. Overlapping research calls on the same event loop share browser sessions. The last call closes idle browser sessions before it exits, so a later call may launch a fresh browser. At application shutdown, call `await web_scout.scraping.close_resources()` after requests finish to close pooled transports and browsers. See the [performance report](performance.md) for measurements, limits, benchmark commands and compatibility details.
 
 ## Orchestrator link selection
 

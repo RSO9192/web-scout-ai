@@ -6,8 +6,9 @@ import pytest
 
 import web_scout.result_cache as result_cache
 import web_scout.scraping._document as document_module
+from web_scout import get_pdf_pages
 from web_scout.result_cache import use_result_cache
-from web_scout.scraping import FetchResult, ParseResult
+from web_scout.scraping import FetchResult, ParseResult, ScraplingFetcher
 from web_scout.scraping._document import _convert_pdf_to_markdown
 from web_scout.scraping.types import PdfDocumentLayout, SourceArtifact
 from web_scout.tools.session_cache import get_or_fetch_session_source_artifact
@@ -118,7 +119,7 @@ async def test_same_url_is_fetched_once(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_blocked_domain_is_cached_as_policy_skip(monkeypatch):
+async def test_blocked_domain_is_skipped_before_fetch(monkeypatch):
     calls = {"n": 0}
     url = "https://www.youtube.com/watch?v=abc"
 
@@ -139,7 +140,7 @@ async def test_blocked_domain_is_cached_as_policy_skip(monkeypatch):
 
     assert first == (None, "skipped: blocked domain")
     assert second == first
-    assert calls["n"] == 1
+    assert calls["n"] == 0
 
     calls["n"] = 0
     other = "https://example.org/down"
@@ -302,36 +303,95 @@ async def test_pdf_cache_refreshes_after_converter_upgrade(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_url_cache_refreshes_after_converter_upgrade(monkeypatch):
-    calls = {"n": 0}
-    url = "https://example.org/upgrade.pdf"
+@pytest.mark.parametrize("path", ["upgrade.pdf", "download"])
+async def test_pdf_pages_reconverts_research_download_offline(monkeypatch, path):
+    fetches = []
+    conversions = []
+    url = f"https://example.org/{path}"
+    version = "0.2.2"
+    online = True
 
-    async def _fake_fetch(url, **kwargs):
-        calls["n"] += 1
+    async def fetch(self, url, context):
+        assert online, "tried to download an already cached PDF"
+        fetches.append(context.wait_for)
+        await asyncio.sleep(0.01)
         return FetchResult(
-            url=url,
+            url="https://files.example.org/resolved.pdf",
             status=200,
-            content_type="application/pdf",
+            content_type="application/octet-stream",
             content_disposition="",
             html_content=None,
-            body=b"%PDF",
+            body=b"\xef\xbb\xbf%PDF-1.7 data",
             headers={},
             used_browser=False,
-        ), _parse_result(url, f"conversion {calls['n']}")
+        )
 
-    monkeypatch.setattr("web_scout.scraping.fetch_and_parse_url", _fake_fetch)
-    kwargs = dict(url=url, wait_for=None, vision_model=None, exclude_domains=None, max_pdf_pages=50)
+    async def convert(pdf_bytes, max_pages, vision_model, filename):
+        conversions.append((version, max_pages, vision_model))
+        assert pdf_bytes == b"%PDF-1.7 data"
+        assert filename == "resolved.pdf"
+        text = f"Conversion {version}. " + "This document contains readable source text. " * 12
+        markdown = f"========== page 1 start ==========\n{text}\n========== page 1 end =========="
+        return markdown, PdfDocumentLayout(document_title="Report")
 
-    monkeypatch.setattr(result_cache, "pdf_converter_version", lambda: "0.2.2")
-    first, _ = await get_or_fetch_session_source_artifact(**kwargs)
-    again, _ = await get_or_fetch_session_source_artifact(**kwargs)
-    assert calls["n"] == 1 and again == first and first.text_content == "conversion 1"
+    monkeypatch.setattr(ScraplingFetcher, "fetch", fetch)
+    monkeypatch.setattr(result_cache, "pdf_converter_version", lambda: version)
+    monkeypatch.setattr(document_module, "_convert_pdf_bytes", convert)
+    kwargs = dict(url=url, wait_for="#document", vision_model=None, exclude_domains=None, max_pdf_pages=50)
+    first, second = await asyncio.gather(
+        get_or_fetch_session_source_artifact(**kwargs), get_or_fetch_session_source_artifact(**kwargs)
+    )
+    assert first == second and first[1] is None
+    assert fetches == ["#document"] and conversions == [("0.2.2", 50, None)]
 
-    monkeypatch.setattr(result_cache, "pdf_converter_version", lambda: "0.2.3")
-    upgraded, error = await get_or_fetch_session_source_artifact(**kwargs)
-    assert error is None and upgraded.text_content == "conversion 2"
-    await get_or_fetch_session_source_artifact(**kwargs)
-    assert calls["n"] == 2
+    version = "0.2.3"
+    online = False
+    upgraded = await get_pdf_pages(url, wait_for="#document", max_pdf_pages=12)
+    assert upgraded is not None and upgraded.pages[1].startswith("Conversion 0.2.3")
+    assert conversions[-1] == ("0.2.3", 12, None)
+    assert await get_pdf_pages(url, wait_for="#document", exclude_domains=["example.org"]) is None
+    await get_pdf_pages(url, wait_for="#document", max_pdf_pages=12, refresh_pdf_cache=True)
+    assert conversions.count(("0.2.3", 12, None)) == 2
+
+    online = True
+    await get_pdf_pages(url, wait_for="#other", max_pdf_pages=12)
+    await get_pdf_pages(url, wait_for="#document", max_pdf_pages=12, refresh_url_cache=True)
+    assert fetches == ["#document", "#other", "#document"]
+    await asyncio.gather(
+        get_pdf_pages(url, wait_for="#concurrent", vision_model="one"),
+        get_pdf_pages(url, wait_for="#concurrent", vision_model="two"),
+    )
+    assert fetches.count("#concurrent") == 1
+
+
+async def test_pdf_conversion_failure_keeps_download(monkeypatch):
+    downloads = 0
+    attempts = 0
+
+    async def fetch(self, url, context):
+        nonlocal downloads
+        downloads += 1
+        return FetchResult(
+            url=url, status=200, content_type="application/pdf", content_disposition="",
+            html_content=None, body=b"%PDF-1.7 data", headers={}, used_browser=False,
+        )
+
+    async def convert(*args):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("converter unavailable")
+        return "Readable report text. " * 25, PdfDocumentLayout(document_title="Report")
+
+    monkeypatch.setattr(ScraplingFetcher, "fetch", fetch)
+    monkeypatch.setattr(document_module, "_convert_pdf_bytes", convert)
+    kwargs = dict(
+        url="https://example.org/retry.pdf", wait_for=None, vision_model=None, exclude_domains=None, max_pdf_pages=5
+    )
+    assert await get_or_fetch_session_source_artifact(**kwargs) == (None, "converter unavailable")
+    artifact, error = await get_or_fetch_session_source_artifact(**kwargs)
+    assert error is None and artifact is not None and artifact.text_content.startswith("Readable")
+    assert downloads == 1 and attempts == 2
 
 
 def test_pdf_converter_version_reads_installed_metadata(monkeypatch):

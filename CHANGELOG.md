@@ -6,6 +6,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.0] - 2026-12-04
+
+### Added
+
+- Opt in to Keenable web search with `search_backend="keenable"` and `KEENABLE_API_KEY`. The backend applies domain filters and passes location hints in the search text.
+
+### Changed
+
+- Requires Scrapling 0.5.2 or newer.
+
+### Fixed
+
+- Cache PDF downloads separately from conversions. Upgrading `pdf-extractor-ai` reconverts saved PDFs without contacting the source again. Older text-only cache entries may require one successful download. (#24)
+- Accept and trim leading bytes when the `%PDF` marker fits within the first 16 bytes. (#25)
+- Drain browser work before research returns, fails, or is cancelled. Close partially started sessions after cancelled prewarms and close idle browsers when the final overlapping research call exits. (#26)
+
 ## [1.14.9] - 2026-12-03
 
 ### Fixed
