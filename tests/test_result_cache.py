@@ -408,3 +408,58 @@ def test_pdf_converter_version_reads_installed_metadata(monkeypatch):
     monkeypatch.setattr(metadata, "version", _missing)
     assert result_cache.pdf_converter_version() == "unknown"
     result_cache.pdf_converter_version.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_pdf_cache_works_inside_json_serialized_caller_task(monkeypatch, tmp_path):
+    from prefect import task as prefect_task
+    from prefect.cache_policies import INPUTS
+
+    downloads = 0
+    conversions = 0
+
+    async def fetch(self, url, context):
+        nonlocal downloads
+        downloads += 1
+        return FetchResult(
+            url=url,
+            status=200,
+            content_type="application/pdf",
+            content_disposition="",
+            html_content=None,
+            body=b"%PDF-1.7 json-caller-bytes",
+            headers={},
+            used_browser=False,
+        )
+
+    async def convert(*args):
+        nonlocal conversions
+        conversions += 1
+        return "Readable report text. " * 25, PdfDocumentLayout(document_title="Report")
+
+    monkeypatch.setattr(ScraplingFetcher, "fetch", fetch)
+    monkeypatch.setattr(document_module, "_convert_pdf_bytes", convert)
+
+    @prefect_task(
+        persist_result=True,
+        result_serializer="json",
+        result_storage=tmp_path / "caller-results",
+        cache_policy=INPUTS.configure(key_storage=tmp_path / "caller-keys"),
+    )
+    async def caller_task(run_id: str) -> str:
+        artifact, error = await get_or_fetch_session_source_artifact(
+            url="https://example.org/json-caller.pdf",
+            wait_for=None,
+            vision_model=None,
+            exclude_domains=None,
+            max_pdf_pages=5,
+        )
+        assert error is None
+        assert artifact is not None
+        assert artifact.text_content.startswith("Readable")
+        return f"ok:{run_id}"
+
+    assert await caller_task("first") == "ok:first"
+    assert await caller_task("second") == "ok:second"
+    assert downloads == 1
+    assert conversions == 1

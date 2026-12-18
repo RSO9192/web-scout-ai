@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.2] - 2026-12-18
+
+### Fixed
+
+- Pin `result_serializer="pickle"` on internal Prefect cache tasks (`web-scout-raw-pdf`, `web-scout-url-fetch`, `web-scout-pdf-parse`) in `call_cached_task()` so they do not inherit a caller task's `result_serializer="json"`, which caused `web-scout-raw-pdf` to fail JSON serialization of raw PDF bytes and roll back every PDF download.
+
 ## [1.15.0] - 2026-12-04
 
 ### Added

@@ -195,9 +195,13 @@ async def call_cached_task(task: Any, *, kind: str, refresh: bool, exclude: tupl
         isolation_level=IsolationLevel.SERIALIZABLE,
         lock_manager=_lock_manager(),
     )
+    # Internal cache payloads include raw PDF bytes and dataclasses, so bind
+    # pickle explicitly instead of inheriting a caller task's result_serializer
+    # (for example result_serializer="json").
     bound = task.with_options(
         cache_policy=policy,
         result_storage=results,
+        result_serializer="pickle",
         persist_result=True,
         refresh_cache=refresh,
     )
