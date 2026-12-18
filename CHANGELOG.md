@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Pin `result_serializer="pickle"` on internal Prefect cache tasks (`web-scout-raw-pdf`, `web-scout-url-fetch`, `web-scout-pdf-parse`) in `call_cached_task()` so they do not inherit a caller task's `result_serializer="json"`, which caused `web-scout-raw-pdf` to fail JSON serialization of raw PDF bytes and roll back every PDF download.
 
+## [1.15.1] - 2026-12-15
+
+### Changed
+
+- Require pdf-extractor-ai 0.3.6 or newer.
+- Upgrade locked dependencies, including Docling 2.159.0.
+
 ## [1.15.0] - 2026-12-04
 
 ### Added
