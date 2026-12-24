@@ -11,8 +11,6 @@
 
 Give your agent one tool call. `web-scout-ai` searches the web, reads the pages and documents it finds, follows up when evidence is incomplete, and returns a cited answer together with what it extracted from each source and an account of every URL it could not read.
 
-**On document-heavy research questions, 91% of Web Scout's claims were backed by a page it cites, against 78% for OpenAI web search, with a third fewer unsupported claims per answer** ([evaluation](#evaluation)).
-
 ```python
 from agents import Agent, Runner, function_tool
 from web_scout import run_web_research
@@ -86,18 +84,19 @@ Web Scout sits in the middle: a bounded, inspectable research pipeline you own.
 | | Raw search APIs (Serper, Exa, Keenable, Parallel) | Built-in model web search (OpenAI, Anthropic, Gemini) | Web Scout |
 | --- | --- | --- | --- |
 | **Vendor lock-in** | None (search only) | Locked to one model + search vendor | **None** — any LiteLLM model per stage, any search backend |
-| **Reads real documents** | Snippets or basic text | Opaque browsing | **Full pipeline** — JS/Cloudflare, dashboards, PDF/DOCX/PPTX/XLSX, vision for charts & scans |
+| **Reads real documents & sites** | Snippets or basic text | Opaque browsing; often bounces off bot walls & JS dashboards | **Full pipeline** — Scrapling stealth & interactive Chromium for JS/Cloudflare/dashboards, Docling for PDF/DOCX/PPTX/XLSX, vision for charts & scans |
 | **Intermediate artifacts** | Links & snippets only | None (answer + links only) | **Cached & reusable** — per-source extracts, per-page PDF Markdown + headings, raw PDF bytes |
 | **Claim verification** | None | Re-fetch links and search manually | **Direct** — deterministic citation check, PDF page ranges, per-source evidence, optional `verify_pdf_claims` |
 | **Auditability** | Search hits only | Hidden queries & silent drops | **Full audit trail** — queries, scraped extracts, irrelevant hits, HTTP errors, bot walls, unused snippets |
 
-Specifically, Web Scout gives you three things a built-in web-search tool cannot:
+Specifically, what you get that a built-in web-search tool cannot give you:
 
 - **No vendor lock-in.** Pick any LLM via [LiteLLM](https://docs.litellm.ai/docs/providers) (Bedrock, OpenAI, Anthropic, Gemini, local models)—even a different model per stage—and swap search backends (`serper`, `exa`, `keenable`, keyless `parallel`, or your own [`SearchBackend`](https://github.com/RSO9192/web-scout-ai/blob/main/src/web_scout/search_backends.py)). Wrap `run_web_research()` as a tool in OpenAI Agents SDK, LangChain, pydantic-ai, or plain Python.
 - **Reusable intermediate artifacts.** Research does not end at a summary paragraph. Every run returns per-source evidence (`result.scraped`) and caches downloaded PDFs and Docling conversions on disk (or a cloud bucket via Prefect). Pull out full per-page Markdown with section headings via `get_pdf_pages()` without downloading or parsing the document twice—or fetch raw PDF bytes with `fetch_pdf()`—ready to chunk, embed in a vector store, or archive.
 - **Direct claim verification on the source document.** A deterministic final check rejects citations to invented or snippet-only URLs before returning. Every PDF citation includes physical page ranges (`pp. 5, 9–10, 20`), `result.scraped` carries the extracted evidence per source, and `get_pdf_pages()` gives you the exact pages read—so you or a downstream verifier can check every claim straight against the source document. Turn on `verify_pdf_claims=True` to add an in-pipeline claim-support check on PDF extracts.
+- **Reaches real sites, not just easy HTML.** Built on [Scrapling](https://github.com/D4Vinci/Scrapling) with per-host stealth Patchright/Chromium sessions and interactive page control: it handles Cloudflare challenges (reusing solved session cookies across pages on the same host), clicks through JS tabs/filters on SPAs and dashboards, captures the underlying JSON/CSV data those dashboards load, and parses PDFs/Office docs with Docling and vision. Sites that still block automation are reported explicitly in `result.bot_detected` instead of disappearing.
 
-Plus the research mechanics you would otherwise have to build on top of a search API: multi-round coverage checks, automatic local-language queries for country questions, link following on index/dashboard pages, domain allow/block lists, and an explicit account of every URL that failed or hit a bot wall.
+Plus the research mechanics you would otherwise have to build on top of a search API: multi-round coverage checks, automatic local-language queries for country questions, link following on index/dashboard pages, and domain allow/block lists.
 
 If you only need search links, call a search API directly. Put Web Scout inside your agent when it needs to read real documents, produce artifacts you can store and verify, and stay independent of any single model vendor.
 
@@ -152,31 +151,6 @@ result = await run_web_research(
     direct_url="https://example.org/report.pdf",
 )
 ```
-
-## Evaluation
-
-Web Scout (default settings) and OpenAI web search (`gpt-6-astra`, high reasoning effort) answered 11 questions, twice each: 8 document-heavy questions whose answers sit inside official documents and data, and 3 simple lookups a search snippet can answer. An independent fetcher downloaded every page each answer cites, and a Gemini judge split each answer into claims and checked them against those pages. Only the final answers were scored.
-
-| Web Scout / OpenAI web search | Document-heavy (8) | Simple lookups (3) |
-| --- | --- | --- |
-| Verified claims: cited and backed by the cited pages | **91% / 78%** | 100% / 100% |
-| Unsupported or contradicted claims per answer | **0.7 / 1.1** | 0.0 / 0.0 |
-| Claims with a citation | **99% / 87%** | 100% / 100% |
-| Completeness (1–5) | 4.4 / 4.3 | 5.0 / 5.0 |
-
-Run on 2026-10-27 with v1.13.0. Per-question results, scoring rules and limitations are in [docs/evaluation.md](https://github.com/RSO9192/web-scout-ai/blob/main/docs/evaluation.md); reproduce with `python eval/compare_search.py`.
-
-The scores cover the answer alone. OpenAI web search returns the answer and its links; Web Scout also returns the evidence it extracted from every source it read. In the [example above](#web-scout-ai), that was 8 sources and about 6,700 characters, roughly 840 per source. One entry, excerpted:
-
-```python
-entry = result.scraped[i]
-entry.url      # "https://www.kehutanan.go.id/pers/wamenhut-dokumen-status-keanekaragaman-hayati-jadi-kompas-kebijakan-konservasi-indonesia"
-entry.content  # "Indonesia's Red List Index (RLI), an aggregate indicator of species extinction risk and SDG
-               #  indicator 15.5.1, fell from 0.77 in 2018 to 0.75 in 2024. The Ministry's 2025–2029 strategic
-               #  plan sets a target for the RLI to rise to 0.76 by 2029. …"
-```
-
-The result is a Pydantic model, so `result.model_dump_json()` stores the extracts with the answer. Keep them to check a claim later, answer follow-up questions or build your own corpus, without fetching the pages again.
 
 ## The return value is an audit trail
 
@@ -275,6 +249,19 @@ question
 | Thin or incomplete evidence | Scrapes promising backlog URLs or generates targeted follow-up searches |
 
 The browser fallback can pass many JS-gated and Cloudflare-protected pages, but it is not a guarantee: sites can still block automation. Those URLs are reported in `result.bot_detected` instead of disappearing or being presented as evidence. Use the package only where you have permission and in accordance with the source site's terms.
+
+## Evaluation
+
+As a sanity check on answer grounding, Web Scout (default settings) and OpenAI web search (`gpt-6-astra`, high reasoning effort) answered 11 questions, twice each: 8 document-heavy questions whose answers sit inside official documents and data, and 3 simple lookups. An independent fetcher downloaded every cited page, and a Gemini judge checked each claim against those pages (final answers only).
+
+| Web Scout / OpenAI web search | Document-heavy (8) | Simple lookups (3) |
+| --- | --- | --- |
+| Verified claims: cited and backed by the cited pages | **91% / 78%** | 100% / 100% |
+| Unsupported or contradicted claims per answer | **0.7 / 1.1** | 0.0 / 0.0 |
+| Claims with a citation | **99% / 87%** | 100% / 100% |
+| Completeness (1–5) | 4.4 / 4.3 | 5.0 / 5.0 |
+
+Run on 2026-10-27 with v1.13.0. Per-question results, scoring rules and limitations are in [docs/evaluation.md](https://github.com/RSO9192/web-scout-ai/blob/main/docs/evaluation.md); reproduce with `python eval/compare_search.py`.
 
 ## Main options
 
