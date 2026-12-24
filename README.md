@@ -79,15 +79,27 @@ This is a fraction of what that call returned. The full synthesis was 4,804 char
 
 ## Why Web Scout
 
-A hosted web-search tool gives your agent an answer and a list of links. Web Scout also gives it:
+Built-in web search tools (OpenAI `web_search`, Anthropic web search, Google Search grounding) are black boxes: you are tied to one vendor's model and search stack, you only get a final paragraph plus links, and checking a claim means re-fetching pages and guessing where a figure came from. Raw search APIs (Serper, Exa, Keenable, Parallel) avoid lock-in, but only hand back links and snippets—you still have to build the fetching, PDF parsing, follow-up loop, and citation checks yourself.
 
-- **The evidence, per source.** `result.scraped` holds the query-relevant extract from every page and document it read, with page references for PDFs, so each claim can be checked without fetching the pages again.
-- **Citations only to what it read.** A deterministic check rejects citations to invented or snippet-only URLs before the answer is returned.
-- **Coverage, not first hits.** It checks whether the evidence answers every part of the question, then follows promising links or runs targeted searches, also in the language of the country you ask about.
-- **An account of every URL.** Sources that failed, were blocked, hit a bot wall or turned out to be irrelevant are listed with the reason instead of disappearing.
-- **Your own stack.** Choose the models and provider, restrict or exclude domains, and cache sources.
+Web Scout sits in the middle: a bounded, inspectable research pipeline you own.
 
-If you only need search links, use a search API directly. Web Scout is a bounded research component: put it inside your agent when the agent needs to read real sources.
+| | Raw search APIs (Serper, Exa, Keenable, Parallel) | Built-in model web search (OpenAI, Anthropic, Gemini) | Web Scout |
+| --- | --- | --- | --- |
+| **Vendor lock-in** | None (search only) | Locked to one model + search vendor | **None** — any LiteLLM model per stage, any search backend |
+| **Reads real documents** | Snippets or basic text | Opaque browsing | **Full pipeline** — JS/Cloudflare, dashboards, PDF/DOCX/PPTX/XLSX, vision for charts & scans |
+| **Intermediate artifacts** | Links & snippets only | None (answer + links only) | **Cached & reusable** — per-source extracts, per-page PDF Markdown + headings, raw PDF bytes |
+| **Claim verification** | None | Re-fetch links and search manually | **Direct** — deterministic citation check, PDF page ranges, per-source evidence, optional `verify_pdf_claims` |
+| **Auditability** | Search hits only | Hidden queries & silent drops | **Full audit trail** — queries, scraped extracts, irrelevant hits, HTTP errors, bot walls, unused snippets |
+
+Specifically, Web Scout gives you three things a built-in web-search tool cannot:
+
+- **No vendor lock-in.** Pick any LLM via [LiteLLM](https://docs.litellm.ai/docs/providers) (Bedrock, OpenAI, Anthropic, Gemini, local models)—even a different model per stage—and swap search backends (`serper`, `exa`, `keenable`, keyless `parallel`, or your own [`SearchBackend`](https://github.com/RSO9192/web-scout-ai/blob/main/src/web_scout/search_backends.py)). Wrap `run_web_research()` as a tool in OpenAI Agents SDK, LangChain, pydantic-ai, or plain Python.
+- **Reusable intermediate artifacts.** Research does not end at a summary paragraph. Every run returns per-source evidence (`result.scraped`) and caches downloaded PDFs and Docling conversions on disk (or a cloud bucket via Prefect). Pull out full per-page Markdown with section headings via `get_pdf_pages()` without downloading or parsing the document twice—or fetch raw PDF bytes with `fetch_pdf()`—ready to chunk, embed in a vector store, or archive.
+- **Direct claim verification on the source document.** A deterministic final check rejects citations to invented or snippet-only URLs before returning. Every PDF citation includes physical page ranges (`pp. 5, 9–10, 20`), `result.scraped` carries the extracted evidence per source, and `get_pdf_pages()` gives you the exact pages read—so you or a downstream verifier can check every claim straight against the source document. Turn on `verify_pdf_claims=True` to add an in-pipeline claim-support check on PDF extracts.
+
+Plus the research mechanics you would otherwise have to build on top of a search API: multi-round coverage checks, automatic local-language queries for country questions, link following on index/dashboard pages, domain allow/block lists, and an explicit account of every URL that failed or hit a bot wall.
+
+If you only need search links, call a search API directly. Put Web Scout inside your agent when it needs to read real documents, produce artifacts you can store and verify, and stay independent of any single model vendor.
 
 ## Quick start
 
@@ -195,9 +207,39 @@ class WebResearchResult(BaseModel):
 | `snippet_only` | Search results discovered but not opened; snippets are never valid citation targets |
 | `queries` | Every search query executed, its result count, domain restrictions, country, and language |
 
-`UrlEntry` contains `url`, `title`, `content`, and `reference` (the citation label, with page ranges for PDFs). `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, and `language_code`.
+`UrlEntry` contains `url`, `title`, `content`, `reference` (the citation label, with page ranges for PDFs), `mime_type`, and `has_pdf_pages`. `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, and `language_code`.
 
 The synthesizer is instructed to use scraped evidence only. A deterministic final check rejects citations to invented or snippet-only URLs and retries the synthesis with feedback.
+
+## Keep the sources: chunk PDFs and verify claims
+
+Because Web Scout caches every downloaded PDF and its Docling conversion (on disk at `~/.cache/web-scout` or in a cloud bucket via `cache_storage`), you can pull out the full source documents after a run without fetching or parsing them again:
+
+```python
+from pathlib import Path
+from web_scout import fetch_pdf, get_pdf_pages, run_web_research
+
+result = await run_web_research("Indonesia biodiversity hotspots: current status and recent trend")
+
+# Store the answer, per-source extracts, and full audit trail
+Path("research.json").write_text(result.model_dump_json(indent=2))
+
+# Pull out full per-page Markdown and section headings for any PDF read (served from cache)
+for source in result.scraped:
+    if source.has_pdf_pages:
+        pdf = await get_pdf_pages(source.url)
+        if pdf is not None:
+            for page_num, markdown in pdf.pages.items():
+                section = pdf.section_by_page.get(page_num, "")
+                # Chunk by page/section for a vector store, or verify cited pages directly
+
+        # Or download the raw PDF bytes directly if you want to archive the original file
+        pdf_bytes = await fetch_pdf(source.url)
+```
+
+This turns a research call into an ingestible, verifiable artifact:
+- **Chunk and index:** feed `pdf.pages` and `pdf.section_by_page` straight into your RAG pipeline or knowledge base.
+- **Verify any claim on the source:** match inline citations (e.g. `pp. 5, 9–10, 20`) against `result.scraped` extracts or the exact physical pages in `pdf.pages`, or pass `verify_pdf_claims=True` to run an in-pipeline claim-support check on PDF extracts.
 
 ## How it works
 
@@ -246,8 +288,10 @@ The browser fallback can pass many JS-gated and Cloudflare-protected pages, but 
 | `models` | GPT-6 Luna, Gemini vision | LLM per stage, using LiteLLM model IDs |
 | `coverage_criteria` | `None` | Extra conditions the evidence must meet |
 | `extractor_guidance` | `None` | Refines what each source extractor keeps |
+| `verify_pdf_claims` | `False` | Adds an in-pipeline claim-support check on PDF extracts |
+| `cache_storage` | `~/.cache/web-scout` | Local directory or Prefect block (e.g. GCS bucket) for cached sources and PDFs |
 
-Every option, the single-URL `fetch()` helper, source caching and resource cleanup are documented in [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md). See the [performance report](https://github.com/RSO9192/web-scout-ai/blob/main/docs/performance.md) for measurements and limits.
+Every option, single-URL fetching (`fetch()` / `fetch_pdf()`), source caching and resource cleanup are documented in [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md). See the [performance report](https://github.com/RSO9192/web-scout-ai/blob/main/docs/performance.md) for measurements and limits.
 
 ## Requirements
 
