@@ -81,13 +81,13 @@ Built-in web search tools (OpenAI `web_search`, Anthropic web search, Google Sea
 
 Web Scout sits in the middle: a bounded, inspectable research pipeline you own.
 
-| | Raw search APIs (Serper, Exa, Keenable, Parallel) | Built-in model web search (OpenAI, Anthropic, Gemini) | Web Scout |
+| Capability | Search APIs | Built-in Web Search | Web Scout |
 | --- | --- | --- | --- |
-| **Vendor lock-in** | None (search only) | Locked to one model + search vendor | **None** — any LiteLLM model per stage, any search backend |
-| **Reads real documents & sites** | Snippets or basic text | Opaque browsing; often bounces off bot walls & JS dashboards | **Full pipeline** — Scrapling stealth & interactive Chromium for JS/Cloudflare/dashboards, Docling for PDF/DOCX/PPTX/XLSX, vision for charts & scans |
-| **Intermediate artifacts** | Links & snippets only | None (answer + links only) | **Cached & reusable** — per-source extracts, per-page PDF Markdown + headings, raw PDF bytes |
-| **Claim verification** | None | Re-fetch links and search manually | **Direct** — deterministic citation check, PDF page ranges, per-source evidence, optional `verify_pdf_claims` |
-| **Auditability** | Search hits only | Hidden queries & silent drops | **Full audit trail** — queries, scraped extracts, irrelevant hits, HTTP errors, bot walls, unused snippets |
+| **No vendor lock-in** | ✅ Search only | ❌ Single vendor | ✅ Any LLM + search |
+| **JS, Cloudflare & PDFs** | ❌ Snippets only | ⚠️ Opaque / limited | ✅ Stealth browser + Docling + vision |
+| **Reusable PDFs & extracts** | ❌ Links only | ❌ Answer + links only | ✅ Extracts + cached PDF pages |
+| **Direct claim verification** | ❌ None | ⚠️ Manual re-fetch | ✅ Page ranges + source text |
+| **Full URL & query audit trail** | ⚠️ Hits only | ❌ Hidden drops | ✅ Every URL + failure reason |
 
 Specifically, what you get that a built-in web-search tool cannot give you:
 
@@ -249,19 +249,6 @@ question
 | Thin or incomplete evidence | Scrapes promising backlog URLs or generates targeted follow-up searches |
 
 The browser fallback can pass many JS-gated and Cloudflare-protected pages, but it is not a guarantee: sites can still block automation. Those URLs are reported in `result.bot_detected` instead of disappearing or being presented as evidence. Use the package only where you have permission and in accordance with the source site's terms.
-
-## Evaluation
-
-As a sanity check on answer grounding, Web Scout (default settings) and OpenAI web search (`gpt-6-astra`, high reasoning effort) answered 11 questions, twice each: 8 document-heavy questions whose answers sit inside official documents and data, and 3 simple lookups. An independent fetcher downloaded every cited page, and a Gemini judge checked each claim against those pages (final answers only).
-
-| Web Scout / OpenAI web search | Document-heavy (8) | Simple lookups (3) |
-| --- | --- | --- |
-| Verified claims: cited and backed by the cited pages | **91% / 78%** | 100% / 100% |
-| Unsupported or contradicted claims per answer | **0.7 / 1.1** | 0.0 / 0.0 |
-| Claims with a citation | **99% / 87%** | 100% / 100% |
-| Completeness (1–5) | 4.4 / 4.3 | 5.0 / 5.0 |
-
-Run on 2026-10-27 with v1.13.0. Per-question results, scoring rules and limitations are in [docs/evaluation.md](https://github.com/RSO9192/web-scout-ai/blob/main/docs/evaluation.md); reproduce with `python eval/compare_search.py`.
 
 ## Main options
 
