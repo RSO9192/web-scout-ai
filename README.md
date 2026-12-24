@@ -77,9 +77,7 @@ This is a fraction of what that call returned. The full synthesis was 4,804 char
 
 ## Why Web Scout
 
-Built-in web search tools (OpenAI `web_search`, Anthropic web search, Google Search grounding) are black boxes: you are tied to one vendor's model and search stack, you only get a final paragraph plus links, and checking a claim means re-fetching pages and guessing where a figure came from. Raw search APIs (Serper, Exa, Keenable, Parallel) avoid lock-in, but only hand back links and snippets—you still have to build the fetching, PDF parsing, follow-up loop, and citation checks yourself.
-
-Web Scout sits in the middle: a bounded, inspectable research pipeline you own.
+Built-in model web search (OpenAI, Anthropic, Gemini) locks you into a black box; raw search APIs (Serper, Exa, Keenable, Parallel) leave you to build the entire research stack. Web Scout gives you a bounded, inspectable pipeline you own:
 
 | Capability | Search APIs | Built-in Web Search | Web Scout |
 | --- | --- | --- | --- |
@@ -89,16 +87,12 @@ Web Scout sits in the middle: a bounded, inspectable research pipeline you own.
 | **Direct claim verification** | ❌ None | ⚠️ Manual re-fetch | ✅ Page ranges + source text |
 | **Full URL & query audit trail** | ⚠️ Hits only | ❌ Hidden drops | ✅ Every URL + failure reason |
 
-Specifically, what you get that a built-in web-search tool cannot give you:
+- **No vendor lock-in.** Use any [LiteLLM](https://docs.litellm.ai/docs/providers) model (even different models per stage), swap search backends (`serper`, `exa`, `keenable`, keyless `parallel`, or a custom [`SearchBackend`](https://github.com/RSO9192/web-scout-ai/blob/main/src/web_scout/search_backends.py)), and wrap `run_web_research()` in any agent framework or plain Python.
+- **Reusable intermediate artifacts.** Every run returns per-source extracts (`result.scraped`) and caches downloaded PDFs and Docling conversions on disk or cloud storage. Pull out full per-page Markdown with section headings via `get_pdf_pages()` without re-downloading or re-parsing—or raw bytes via `fetch_pdf()`—ready to chunk, index, or archive.
+- **Direct claim verification.** A deterministic check rejects invented or snippet-only citations. Every PDF citation carries physical page ranges (`pp. 5, 9–10, 20`) you can verify directly against `result.scraped` or `get_pdf_pages()`, with optional in-pipeline checking via `verify_pdf_claims=True`.
+- **Reaches real sites.** Built on [Scrapling](https://github.com/D4Vinci/Scrapling) with per-host stealth Patchright/Chromium sessions and interactive page control: solves Cloudflare challenges (reusing session cookies per host), clicks through SPA/dashboard controls, captures underlying JSON/CSV payloads, and parses PDFs/Office docs with Docling and vision. Blocked sites are reported explicitly in `result.bot_detected`.
 
-- **No vendor lock-in.** Pick any LLM via [LiteLLM](https://docs.litellm.ai/docs/providers) (Bedrock, OpenAI, Anthropic, Gemini, local models)—even a different model per stage—and swap search backends (`serper`, `exa`, `keenable`, keyless `parallel`, or your own [`SearchBackend`](https://github.com/RSO9192/web-scout-ai/blob/main/src/web_scout/search_backends.py)). Wrap `run_web_research()` as a tool in OpenAI Agents SDK, LangChain, pydantic-ai, or plain Python.
-- **Reusable intermediate artifacts.** Research does not end at a summary paragraph. Every run returns per-source evidence (`result.scraped`) and caches downloaded PDFs and Docling conversions on disk (or a cloud bucket via Prefect). Pull out full per-page Markdown with section headings via `get_pdf_pages()` without downloading or parsing the document twice—or fetch raw PDF bytes with `fetch_pdf()`—ready to chunk, embed in a vector store, or archive.
-- **Direct claim verification on the source document.** A deterministic final check rejects citations to invented or snippet-only URLs before returning. Every PDF citation includes physical page ranges (`pp. 5, 9–10, 20`), `result.scraped` carries the extracted evidence per source, and `get_pdf_pages()` gives you the exact pages read—so you or a downstream verifier can check every claim straight against the source document. Turn on `verify_pdf_claims=True` to add an in-pipeline claim-support check on PDF extracts.
-- **Reaches real sites, not just easy HTML.** Built on [Scrapling](https://github.com/D4Vinci/Scrapling) with per-host stealth Patchright/Chromium sessions and interactive page control: it handles Cloudflare challenges (reusing solved session cookies across pages on the same host), clicks through JS tabs/filters on SPAs and dashboards, captures the underlying JSON/CSV data those dashboards load, and parses PDFs/Office docs with Docling and vision. Sites that still block automation are reported explicitly in `result.bot_detected` instead of disappearing.
-
-Plus the research mechanics you would otherwise have to build on top of a search API: multi-round coverage checks, automatic local-language queries for country questions, link following on index/dashboard pages, and domain allow/block lists.
-
-If you only need search links, call a search API directly. Put Web Scout inside your agent when it needs to read real documents, produce artifacts you can store and verify, and stay independent of any single model vendor.
+If you only need search links, call a search API directly. Put Web Scout inside your agent when it needs to read real documents, produce artifacts you can store and verify, and stay independent of any single vendor.
 
 ## Quick start
 
@@ -154,34 +148,21 @@ result = await run_web_research(
 
 ## The return value is an audit trail
 
-`run_web_research()` returns a typed `WebResearchResult`:
+`run_web_research()` returns a typed `WebResearchResult` Pydantic model:
 
-```python
-class WebResearchResult(BaseModel):
-    synthesis: str
-    scraped: list[UrlEntry]
-    scrape_failed: list[UrlEntry]
-    blocked_by_policy: list[UrlEntry]
-    source_http_error: list[UrlEntry]
-    scraped_irrelevant: list[UrlEntry]
-    bot_detected: list[UrlEntry]
-    snippet_only: list[UrlEntry]
-    queries: list[SearchQuery]
-```
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `synthesis` | `str` | Final answer with inline Markdown citations |
+| `scraped` | `list[UrlEntry]` | Sources read and extracted; `content` holds the query-relevant evidence |
+| `scrape_failed` | `list[UrlEntry]` | Extraction attempts that failed for an unclassified reason |
+| `blocked_by_policy` | `list[UrlEntry]` | Sources skipped because their domain is in `exclude_domains` |
+| `source_http_error` | `list[UrlEntry]` | Source-side HTTP or network failures |
+| `scraped_irrelevant` | `list[UrlEntry]` | Pages fetched successfully but not useful for the query |
+| `bot_detected` | `list[UrlEntry]` | Sources that still returned a bot-protection wall |
+| `snippet_only` | `list[UrlEntry]` | Search results discovered but not opened; never valid citation targets |
+| `queries` | `list[SearchQuery]` | Every search query executed, result count, domain filters, country, and language |
 
-| Field | Meaning |
-| --- | --- |
-| `synthesis` | Final answer with inline Markdown citations |
-| `scraped` | Sources successfully read and extracted; `content` contains the query-relevant evidence |
-| `scrape_failed` | Extraction attempts that failed for an unclassified reason |
-| `blocked_by_policy` | Sources skipped because their domain is in `exclude_domains` |
-| `source_http_error` | Source-side HTTP or network failures |
-| `scraped_irrelevant` | Pages fetched successfully but not useful for the query |
-| `bot_detected` | Sources that still returned a bot-protection wall |
-| `snippet_only` | Search results discovered but not opened; snippets are never valid citation targets |
-| `queries` | Every search query executed, its result count, domain restrictions, country, and language |
-
-`UrlEntry` contains `url`, `title`, `content`, `reference` (the citation label, with page ranges for PDFs), `mime_type`, and `has_pdf_pages`. `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, and `language_code`.
+`UrlEntry` contains `url`, `title`, `content`, `reference` (citation label, with page ranges for PDFs), `mime_type`, and `has_pdf_pages`. `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, and `language_code`.
 
 The synthesizer is instructed to use scraped evidence only. A deterministic final check rejects citations to invented or snippet-only URLs and retries the synthesis with feedback.
 
