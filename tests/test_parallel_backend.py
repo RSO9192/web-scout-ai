@@ -84,7 +84,7 @@ def mcp_http(monkeypatch):
     yield state, requests
     assert clients and all(client.is_closed for client in clients)
     for request in requests:
-        assert str(request.url) == "https://search.parallel.ai/mcp"
+        assert str(request.url) == "https://mcp.parallel.ai/mcp"
         assert request.headers["user-agent"] == "web-scout-ai (+https://github.com/RSO9192/web-scout-ai)"
         assert "authorization" not in request.headers
 

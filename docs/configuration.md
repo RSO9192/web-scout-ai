@@ -12,7 +12,7 @@ To use the Exa search backend instead (`search_backend="exa"`):
 export EXA_API_KEY="your-exa-api-key"
 ```
 
-To use [Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp)
+To use [Parallel MCP](https://docs.parallel.ai/integrations/mcp/quickstart)
 for free web search without a search-provider account or API key, select
 `search_backend="parallel"`:
 
@@ -41,6 +41,40 @@ export KEENABLE_API_KEY="your-keenable-api-key"
 One `include_domains` entry is sent as Keenable's `site` filter and several as
 `site:` terms joined with `OR`; `exclude_domains` is applied natively. Keenable
 has no country or language fields, so localization comes from the query text.
+
+### Automatic fallback (`search_backend="auto"`)
+
+Set the keys you have and let Web Scout move between backends when one stops
+working, for example when a free tier runs out:
+
+```python
+# Every backend whose key is set, then keyless Parallel
+result = await run_web_research("...", search_backend="auto")
+
+# Or choose the order yourself
+result = await run_web_research("...", search_backend=["keenable", "exa", "serper"])
+```
+
+- `"auto"` uses the order Serper, Exa, Keenable, then Parallel, skipping any
+  backend whose key is not set. With no keys it uses Parallel alone.
+- When a search fails, the run moves to the next backend and stays there for
+  the rest of that run. The next run starts from the first backend again.
+- Each switch is logged as a warning that names the backend that failed and
+  the one now in use.
+- `result.queries[i].backend` records which backend served each query.
+- In a list, a backend whose key is missing raises `ValueError`.
+
+| Provider | Env var | Free tier | Get a key |
+| --- | --- | --- | --- |
+| [Serper](https://serper.dev) | `SERPER_API_KEY` | 2,500 queries, no card | <https://serper.dev/signup> |
+| [Exa](https://exa.ai/pricing) | `EXA_API_KEY` | $10 of credits, renews monthly | <https://dashboard.exa.ai/api-keys> |
+| [Keenable](https://docs.keenable.ai/credits.md) | `KEENABLE_API_KEY` | 100,000 requests a month | <https://app.keenable.ai/signup> |
+| [Parallel](https://parallel.ai/pricing) | none | keyless, rate-limited | nothing to do |
+
+Free tiers as published on 2026-12-28; check each provider's pricing page for
+current terms. Serper's free queries do not appear to renew, while Exa's and
+Keenable's do, so a list such as `["keenable", "exa", "serper"]` spends
+renewing credits first.
 
 Direct-URL mode does not use a search backend, so it only needs the API key for your configured model provider.
 
@@ -140,7 +174,7 @@ Provider credentials are read from their standard environment variables, such as
 result = await run_web_research(
     query="latest IPCC findings on sea-level rise",
     models=None,  # optional; GPT-6 Luna defaults, Gemini vision
-    search_backend="serper",  # "serper" (default), "exa", "keenable", or "parallel" (keyless MCP)
+    search_backend="serper",  # "serper" (default), "exa", "keenable", "parallel" (keyless MCP), "auto", or a list
     research_depth="standard",  # "standard", "deep", or a custom dict
     include_domains=["ipcc.ch"],  # optional discovery restriction
     direct_url=None,  # optional; skips search when set

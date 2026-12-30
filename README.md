@@ -111,7 +111,9 @@ export GEMINI_API_KEY="your-gemini-api-key"
 export SERPER_API_KEY="your-serper-api-key"
 ```
 
-Exa, [Keenable](https://docs.keenable.ai) and keyless [Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) are also supported, and any [LiteLLM](https://docs.litellm.ai/docs/providers) model can replace the defaults; see [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md).
+To run on free search tiers, set any of `SERPER_API_KEY`, `EXA_API_KEY` and `KEENABLE_API_KEY` and pass `search_backend="auto"`. Web Scout uses them in turn and ends on keyless Parallel search, so a run keeps going when one provider's credits run out. [Automatic fallback](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md#automatic-fallback-search_backendauto) lists where to get each key.
+
+Exa, [Keenable](https://docs.keenable.ai) and keyless [Parallel MCP](https://docs.parallel.ai/integrations/mcp/quickstart) are also supported, and any [LiteLLM](https://docs.litellm.ai/docs/providers) model can replace the defaults; see [Configuration](https://github.com/RSO9192/web-scout-ai/blob/main/docs/configuration.md).
 
 ```python
 import asyncio
@@ -160,9 +162,9 @@ result = await run_web_research(
 | `scraped_irrelevant` | `list[UrlEntry]` | Pages fetched successfully but not useful for the query |
 | `bot_detected` | `list[UrlEntry]` | Sources that still returned a bot-protection wall |
 | `snippet_only` | `list[UrlEntry]` | Search results discovered but not opened; never valid citation targets |
-| `queries` | `list[SearchQuery]` | Every search query executed, result count, domain filters, country, and language |
+| `queries` | `list[SearchQuery]` | Every search query executed, result count, domain filters, country, language, and the backend that served it |
 
-`UrlEntry` contains `url`, `title`, `content`, `reference` (citation label, with page ranges for PDFs), `mime_type`, and `has_pdf_pages`. `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, and `language_code`.
+`UrlEntry` contains `url`, `title`, `content`, `reference` (citation label, with page ranges for PDFs), `mime_type`, and `has_pdf_pages`. `SearchQuery` contains `query`, `num_results_returned`, `domains_restricted`, `country_code`, `language_code`, and `backend`.
 
 The synthesizer is instructed to use scraped evidence only. A deterministic final check rejects citations to invented or snippet-only URLs and retries the synthesis with feedback.
 
@@ -239,7 +241,7 @@ The browser fallback can pass many JS-gated and Cloudflare-protected pages, but 
 | `include_domains` | `None` | Restricts discovery to these domains |
 | `exclude_domains` | `None` | Blocks domains; `RECOMMENDED_EXCLUDE_DOMAINS` is a curated list |
 | `direct_url` | `None` | Skips search and starts from this URL |
-| `search_backend` | `"serper"` | `"exa"`, `"keenable"` or `"parallel"` (keyless) |
+| `search_backend` | `"serper"` | `"exa"`, `"keenable"`, `"parallel"` (keyless), `"auto"` (every key that is set, falling back in turn) or a list such as `["exa", "serper"]` |
 | `models` | GPT-6 Luna, Gemini vision | LLM per stage, using LiteLLM model IDs |
 | `coverage_criteria` | `None` | Extra conditions the evidence must meet |
 | `extractor_guidance` | `None` | Refines what each source extractor keeps |

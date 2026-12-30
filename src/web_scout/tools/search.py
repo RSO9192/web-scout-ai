@@ -112,6 +112,7 @@ def create_web_search(
                     num_results=len(response.results),
                     domains=include_domains,
                     results=response.results,
+                    backend=response.backend,
                 )
                 if include_domains:
                     tracker.reset_empty(",".join(sorted(include_domains)))

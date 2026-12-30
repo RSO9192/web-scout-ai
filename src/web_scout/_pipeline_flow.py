@@ -286,7 +286,35 @@ async def _rerank_followup_urls(
     )
 
 
-def _build_search_backend(search_backend: str):
+# Order used by search_backend="auto"; keyless Parallel is always appended last.
+_AUTO_BACKEND_KEYS = (("serper", "SERPER_API_KEY"), ("exa", "EXA_API_KEY"), ("keenable", "KEENABLE_API_KEY"))
+
+
+def _build_search_backend(search_backend: str | Sequence[str]):
+    """Build the search backend for a run.
+
+    ``search_backend`` is one backend name, ``"auto"`` (every backend whose
+    API key is set, then keyless Parallel) or a list of names.  Two or more
+    resolved names return a ``FallbackBackend`` chain in that order.
+    """
+    from .search_backends import FallbackBackend
+
+    if search_backend == "auto":
+        names = [name for name, env_var in _AUTO_BACKEND_KEYS if os.getenv(env_var)] + ["parallel"]
+    elif isinstance(search_backend, str):
+        names = [search_backend]
+    else:
+        names = list(search_backend)
+        if not names:
+            raise ValueError("search_backend list is empty; pass at least one backend name or 'auto'")
+        if "auto" in names:
+            raise ValueError("search_backend='auto' cannot be combined with other names in a list")
+
+    backends = [_build_single_search_backend(name) for name in names]
+    return backends[0] if len(backends) == 1 else FallbackBackend(backends)
+
+
+def _build_single_search_backend(search_backend: str):
     from .search_backends import ExaBackend, KeenableBackend, ParallelBackend, SerperBackend
 
     if search_backend == "serper":
@@ -312,7 +340,8 @@ def _build_search_backend(search_backend: str):
 
     raise ValueError(
         f"Unknown search_backend={search_backend!r}. "
-        "Currently supported: 'serper', 'exa', 'parallel', 'keenable'. "
+        "Supported names: 'serper', 'exa', 'parallel', 'keenable'. "
+        "search_backend also accepts 'auto' or a list of these names. "
         "See SearchBackend in search_backends.py to add a new backend."
     )
 
@@ -479,6 +508,7 @@ async def _execute_searches(
                 response.results,
                 country_code=country_code,
                 language_code=language_code,
+                backend=response.backend,
             )
             return response
         except Exception as exc:
@@ -1233,7 +1263,7 @@ async def _run_search_mode_impl(
     *,
     query: str,
     include_domains: Optional[list[str]],
-    search_backend: str,
+    search_backend: str | list[str],
     domain_expertise: Optional[str],
     depth: dict[str, int],
     query_gen_model: Any,

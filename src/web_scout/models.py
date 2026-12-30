@@ -13,6 +13,7 @@ class SearchQuery(BaseModel):
     domains_restricted: List[str] = Field(default_factory=list)
     country_code: Optional[str] = Field(default=None, description="Country localization used for this search")
     language_code: Optional[str] = Field(default=None, description="Language of this search query")
+    backend: Optional[str] = Field(default=None, description="Search backend that served this query")
 
 
 class UrlEntry(BaseModel):

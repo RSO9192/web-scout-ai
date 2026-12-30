@@ -7,9 +7,11 @@ Provides a ``SearchBackend`` ABC with concrete implementations:
 - ``ExaBackend``    — neural/auto search via exa.ai
                       (requires ``EXA_API_KEY`` env var)
 
-- ``ParallelBackend`` - keyless search via Parallel Search MCP
+- ``ParallelBackend`` - keyless search via Parallel MCP
 - ``KeenableBackend`` - web search via the Keenable API
                         (requires ``KEENABLE_API_KEY`` env var)
+- ``FallbackBackend`` - ordered chain of backends; moves to the next one
+                        when a search fails
 
 Adding a new backend
 --------------------
@@ -52,6 +54,7 @@ class SearchResponse:
     country_name: Optional[str] = None
     country_code: Optional[str] = None
     language_code: Optional[str] = None
+    backend: Optional[str] = None
 
 
 class SearchBackend(abc.ABC):
@@ -67,7 +70,11 @@ class SearchBackend(abc.ABC):
     ``country_code`` and ``language_code`` are backend-neutral localization
     hints. Backends apply the capabilities they support and otherwise rely on
     the localized query text.
+
+    ``name`` is the backend name recorded on each ``SearchResponse``.
     """
+
+    name: str = ""
 
     @abc.abstractmethod
     async def search(
@@ -205,6 +212,8 @@ class SerperBackend(SearchBackend):
     Retries transient failures via ``_post_with_retries``.
     """
 
+    name = "serper"
+
     def __init__(self, api_key: str):
         self._api_key = api_key
 
@@ -255,6 +264,7 @@ class SerperBackend(SearchBackend):
             query=query,
             country_code=country_code,
             language_code=language_code,
+            backend=self.name,
         )
 
 
@@ -274,6 +284,8 @@ class ExaBackend(SearchBackend):
 
     Retries transient failures via ``_post_with_retries``.
     """
+
+    name = "exa"
 
     def __init__(self, api_key: str):
         self._api_key = api_key
@@ -328,6 +340,7 @@ class ExaBackend(SearchBackend):
             query=query,
             country_code=country_code,
             language_code=language_code,
+            backend=self.name,
         )
 
 
@@ -345,6 +358,7 @@ class KeenableBackend(SearchBackend):
     Retries transient failures via ``_post_with_retries``.
     """
 
+    name = "keenable"
     API_URL = "https://api.keenable.ai/v1/search"
 
     def __init__(self, api_key: str):
@@ -360,7 +374,13 @@ class KeenableBackend(SearchBackend):
         language_code: Optional[str] = None,
     ) -> SearchResponse:
         if max_results <= 0:
-            return SearchResponse(results=[], query=query, country_code=country_code, language_code=language_code)
+            return SearchResponse(
+                results=[],
+                query=query,
+                country_code=country_code,
+                language_code=language_code,
+                backend=self.name,
+            )
 
         payload: dict = {
             "query": query,
@@ -401,17 +421,21 @@ class KeenableBackend(SearchBackend):
             query=query,
             country_code=country_code,
             language_code=language_code,
+            backend=self.name,
         )
 
 
 class ParallelBackend(SearchBackend):
-    """Anonymous web search via Parallel Search MCP (Fast mode).
+    """Anonymous web search via Parallel MCP (Fast mode).
 
     Uses the Streamable HTTP client already provided by openai-agents. Domain
     and locale hints guide the search; domain constraints are also enforced
     locally because anonymous MCP connections do not support native filters.
     Source reading remains with the existing scraping pipeline.
     """
+
+    name = "parallel"
+    API_URL = "https://mcp.parallel.ai/mcp"
 
     def __init__(self):
         import uuid
@@ -434,7 +458,13 @@ class ParallelBackend(SearchBackend):
         from agents.mcp import MCPServerStreamableHttp
 
         if max_results <= 0:
-            return SearchResponse(results=[], query=query, country_code=country_code, language_code=language_code)
+            return SearchResponse(
+                results=[],
+                query=query,
+                country_code=country_code,
+                language_code=language_code,
+                backend=self.name,
+            )
 
         objective = query
         if include_domains:
@@ -449,7 +479,7 @@ class ParallelBackend(SearchBackend):
         async def call_search():
             async with MCPServerStreamableHttp(
                 params={
-                    "url": "https://search.parallel.ai/mcp",
+                    "url": self.API_URL,
                     "headers": {"User-Agent": "web-scout-ai (+https://github.com/RSO9192/web-scout-ai)"},
                     "timeout": 15,
                     "sse_read_timeout": 45,
@@ -474,7 +504,7 @@ class ParallelBackend(SearchBackend):
             raise RuntimeError(
                 with_request_context(
                     "Parallel MCP transport cancelled the search",
-                    url="https://search.parallel.ai/mcp",
+                    url=self.API_URL,
                     method="POST",
                     headers={"User-Agent": "web-scout-ai (+https://github.com/RSO9192/web-scout-ai)"},
                 )
@@ -487,7 +517,7 @@ class ParallelBackend(SearchBackend):
             raise RuntimeError(
                 with_request_context(
                     f"Parallel search failed: {text}",
-                    url="https://search.parallel.ai/mcp",
+                    url=self.API_URL,
                     method="POST",
                     headers={"User-Agent": "web-scout-ai (+https://github.com/RSO9192/web-scout-ai)"},
                 )
@@ -503,7 +533,7 @@ class ParallelBackend(SearchBackend):
             raise RuntimeError(
                 with_request_context(
                     f"Parallel search failed: {data['errors']}",
-                    url="https://search.parallel.ai/mcp",
+                    url=self.API_URL,
                     method="POST",
                     headers={"User-Agent": "web-scout-ai (+https://github.com/RSO9192/web-scout-ai)"},
                 )
@@ -539,4 +569,59 @@ class ParallelBackend(SearchBackend):
             query=query,
             country_code=country_code,
             language_code=language_code,
+            backend=self.name,
         )
+
+
+class FallbackBackend(SearchBackend):
+    """Ordered chain of backends that moves to the next one when a search fails.
+
+    Searches go to the current backend, starting with the first.  Any
+    ``Exception`` from it moves the chain one step forward and the same query
+    is retried there; the chain never moves back.  When the last backend
+    fails, its error is raised.  The position lasts for the life of the
+    instance, which the pipeline builds once per research run.
+    """
+
+    # Only a label for the chain itself: responses carry the name of the inner backend that served them.
+    name = "fallback"
+
+    def __init__(self, backends: List[SearchBackend]):
+        if not backends:
+            raise ValueError("FallbackBackend needs at least one backend")
+        self._backends = list(backends)
+        self._current = 0
+
+    async def search(
+        self,
+        query: str,
+        max_results: int = 5,
+        include_domains: Optional[List[str]] = None,
+        exclude_domains: Optional[List[str]] = None,
+        country_code: Optional[str] = None,
+        language_code: Optional[str] = None,
+    ) -> SearchResponse:
+        while True:
+            index = self._current
+            backend = self._backends[index]
+            try:
+                return await backend.search(
+                    query,
+                    max_results=max_results,
+                    include_domains=include_domains,
+                    exclude_domains=exclude_domains,
+                    country_code=country_code,
+                    language_code=language_code,
+                )
+            except Exception as exc:
+                if index == len(self._backends) - 1:
+                    raise
+                # Concurrent searches can fail on the same backend; only the first one advances and logs.
+                if self._current == index:
+                    self._current = index + 1
+                    logger.warning(
+                        "[search] backend %s failed (%s); switching to %s",
+                        backend.name,
+                        exc,
+                        self._backends[index + 1].name,
+                    )

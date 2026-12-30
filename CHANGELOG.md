@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-30
+
+### Added
+
+- `search_backend="auto"` and list form (for example `["exa", "serper"]`). `"auto"` uses every backend whose API key is set, in the order Serper, Exa, Keenable, then keyless Parallel. When a search fails, the run moves to the next backend and stays there for the rest of that run; each switch is logged as a warning. This lets a run continue when a provider's free credits run out.
+- `SearchQuery.backend` records which search backend served each query.
+
+### Changed
+
+- `search_backend="parallel"` now connects to the Parallel MCP server at `https://mcp.parallel.ai/mcp`, which replaces the standalone Search MCP at `search.parallel.ai` for new installations. It is still keyless, and the `web_search` tool and its results are unchanged.
+
 ## [1.15.2] - 2026-12-18
 
 ### Fixed

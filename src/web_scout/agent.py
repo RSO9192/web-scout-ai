@@ -116,7 +116,7 @@ _DEPTH_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-def _build_search_backend(search_backend: str):
+def _build_search_backend(search_backend: str | list[str]):
     """Compatibility wrapper kept on the public module for tests and monkeypatching."""
     return _build_search_backend_impl(search_backend)
 
@@ -192,7 +192,7 @@ async def _run_search_mode(
     *,
     query: str,
     include_domains: Optional[list[str]],
-    search_backend: str,
+    search_backend: str | list[str],
     domain_expertise: Optional[str],
     depth: dict[str, int],
     query_gen_model: Any,
@@ -237,7 +237,7 @@ async def run_web_research(
     models: Optional[Dict[str, str]] = None,
     include_domains: Optional[List[str]] = None,
     direct_url: Optional[str] = None,
-    search_backend: str = "serper",
+    search_backend: str | list[str] = "serper",
     domain_expertise: Optional[str] = None,
     research_depth: str | dict = "standard",
     exclude_domains: Optional[List[str]] = None,
@@ -268,6 +268,13 @@ async def run_web_research(
 
     Search localization is inferred automatically by the query planner for
     country-specific questions.
+
+    ``search_backend`` is one backend name, ``"auto"`` or a list of names.
+    ``"auto"`` uses every backend whose API key is set, in the order Serper,
+    Exa, Keenable, then keyless Parallel. With more than one backend, a
+    failed search moves the run to the next backend, where it stays for the
+    rest of the run. Each ``SearchQuery.backend`` in the result records which
+    backend served that query.
 
     ``cache`` is accepted for existing callers and does not disable caching.
     URL fetches and PDF parses are cached with Prefect. ``cache_storage`` is an

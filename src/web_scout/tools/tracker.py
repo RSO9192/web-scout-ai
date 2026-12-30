@@ -93,6 +93,7 @@ class ResearchTracker:
         results: list,
         country_code: Optional[str] = None,
         language_code: Optional[str] = None,
+        backend: Optional[str] = None,
     ):
         from web_scout.models import SearchQuery, UrlEntry
 
@@ -103,6 +104,7 @@ class ResearchTracker:
                 domains_restricted=domains or [],
                 country_code=country_code,
                 language_code=language_code,
+                backend=backend,
             )
         )
         for r in results:
