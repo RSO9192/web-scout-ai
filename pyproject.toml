@@ -91,6 +91,8 @@ markers = [
 
 [tool.mypy]
 python_version = "3.13"
+# Outside the repo: mypy's SQLite cache gets corrupted when the checkout lives in a synced folder (Dropbox, iCloud).
+cache_dir = "~/.cache/mypy/web-scout-ai"
 mypy_path = "src"
 files = ["src", "tests"]
 ignore_missing_imports = true

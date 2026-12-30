@@ -32,6 +32,7 @@ eval/results/
 # Ruff
 .ruff_cache/
 .superpowers/
+docs/superpowers/
 
 vendor/
 tmp/
