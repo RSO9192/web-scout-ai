@@ -200,25 +200,11 @@ This turns a research call into an ingestible, verifiable artifact:
 
 ## How it works
 
-```text
-question
-   │
-   ├─ generate targeted searches ─ search in parallel ─ select diverse URLs
-   │                                                     │
-   │                                                     ▼
-   │      static HTML ────────┐                    fetch in parallel
-   │      JS / bot challenge ─┤                          │
-   │      documents ──────────┼─ route + extract ◀───────┘
-   │      JSON / images ──────┘         │
-   │                                    ▼
-   └─ follow-up search ◀── evaluate evidence coverage
-                                        │ sufficient
-                                        ▼
-                              grounded synthesis
-                                        │
-                                        ▼
-                               citation validation
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RSO9192/web-scout-ai/main/assets/how-it-works-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/RSO9192/web-scout-ai/main/assets/how-it-works-light.svg">
+  <img alt="How web-scout-ai works: Entry and discovery (question or direct_url), parallel fetch, routing and extraction with cache and link deepening, coverage evaluation loop, and grounded synthesis with deterministic citation validation returning WebResearchResult." src="https://raw.githubusercontent.com/RSO9192/web-scout-ai/main/assets/how-it-works-light.svg">
+</picture>
 
 | Input encountered | What the pipeline does |
 | --- | --- |
